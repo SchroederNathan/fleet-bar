@@ -15,10 +15,10 @@
       "minimumOS": "14.0",
       "activationPolicy": "accessory",
       "window": {
-        "width": 356,
-        "height": 620,
+        "width": 348,
+        "height": 420,
         "minWidth": 324,
-        "minHeight": 460,
+        "minHeight": 180,
         "keepRunning": true
       }
     }

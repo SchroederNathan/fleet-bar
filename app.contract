@@ -229,7 +229,7 @@ component App
   state portInvalid = false
 
   resource page = exactPage() as shape PageInfo else empty(visibilityState="hidden", persisted=false, restores=0)
-  resource fleet = loadFleet(serverPort, fleetToken, units, includeOffline, forceRefresh) as shape FleetResponse else empty(
+  resource fleet = loadFleet(serverPort, fleetToken, units, true, forceRefresh) as shape FleetResponse else empty(
     tailscaleAvailable=true,
     serverPort=9472,
     localEndpointUrl="http://127.0.0.1:9472/v1/metrics",
@@ -374,14 +374,14 @@ component App
     send quitting = quitApp()
 
   view
-    main width="100%" height="100%" box-sizing="border-box" backgroundMaterial="thick" border-radius=16 border="1px solid -exact-separator" overflow="hidden" testId="app"
+    main width="100%" box-sizing="border-box" backgroundMaterial="thick" border-radius=16 border="1px solid -exact-separator" overflow="hidden" testId="app"
       button -exact-menu="status" press=onStatusClick aria-label=`FleetBar ${statusText}` testId="status-item"
         if barDisplay == "icon"
           image "symbol:sf/cpu" aria-hidden=true
         else
           text statusText font-variant-numeric="tabular-nums"
 
-      column width="100%" height="100%"
+      column width="100%"
         // Top CodexBar-style tab strip aligned to 14px rail: transparent inactive tabs, accent active tab
         row role="tablist" aria-label="Machines" gap=8 padding="10px 14px 6px 14px"
           button role="tab" appearance="none" aria-selected=(selectedTab == "overview" and not showSettings)
@@ -440,8 +440,8 @@ component App
         view padding="0px 14px"
           view height=1 width="100%" background-color="-exact-separator"
 
-        // Main scrollable content area directly on the popover surface (no nested cards)
-        scroll flex=1 min-height=0 id="content-scroll"
+        // Main content area directly on the popover surface (no scrollviews, window adapts to height)
+        column width="100%" id="content-area"
           if showSettings
             column padding="12px 14px 12px 14px" gap=12 testId="settings-panel"
               row align-items="center" gap=8

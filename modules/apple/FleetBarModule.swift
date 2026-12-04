@@ -7,10 +7,16 @@ final class FleetBarModule: ExactModule {
     private lazy var peerServer = TailscalePeerServer(collector: collector)
 
     private weak var popoverWindow: NSWindow?
+    private weak var pageScrollView: NSScrollView?
+    private weak var observedRootView: NSView?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignObserver: NSObjectProtocol?
     private var becomeKeyObserver: NSObjectProtocol?
+    private var subviewsKVO: NSKeyValueObservation?
+    private var documentFrameObserver: NSObjectProtocol?
+    private var rootFrameObserver: NSObjectProtocol?
+    private var heightSyncScheduled = false
     private var lastHideAt: TimeInterval = 0
     private var configured = false
 
@@ -23,25 +29,33 @@ final class FleetBarModule: ExactModule {
     }
 
     override func window(_ window: ExactWindow) {
-        guard !context.agent, let nsWindow = window.window else { return }
+        guard let nsWindow = window.window else { return }
         popoverWindow = nsWindow
-        styleAsMenuBarPopover(nsWindow)
-        installDismissMonitors(for: nsWindow)
+        nsWindow.contentMinSize = NSSize(width: 320, height: 180)
+        installContentHeightSync(for: nsWindow)
+        if !context.agent {
+            styleAsMenuBarPopover(nsWindow)
+            installDismissMonitors(for: nsWindow)
+        }
     }
 
     override func windowEnded(_ window: ExactWindow) {
         removeMonitors()
+        removeHeightObservers()
+        pageScrollView = nil
         popoverWindow = nil
     }
 
     override func willQuit(done: @escaping () -> Void) {
         removeMonitors()
+        removeHeightObservers()
         peerServer.stopServer()
         done()
     }
 
     override func destroy() {
         removeMonitors()
+        removeHeightObservers()
         peerServer.stopServer()
     }
 
@@ -173,6 +187,133 @@ final class FleetBarModule: ExactModule {
         if let o = becomeKeyObserver { NotificationCenter.default.removeObserver(o); becomeKeyObserver = nil }
     }
 
+    // MARK: - Content-adaptive popover height (no scrollbars, top-anchored)
+
+    private func removeHeightObservers() {
+        subviewsKVO?.invalidate()
+        subviewsKVO = nil
+        if let o = documentFrameObserver { NotificationCenter.default.removeObserver(o); documentFrameObserver = nil }
+        if let o = rootFrameObserver { NotificationCenter.default.removeObserver(o); rootFrameObserver = nil }
+        observedRootView = nil
+    }
+
+    private func findScrollView(in view: NSView) -> NSScrollView? {
+        if let sv = view as? NSScrollView { return sv }
+        for sub in view.subviews {
+            if let found = findScrollView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private func installContentHeightSync(for window: NSWindow, attempt: Int = 0) {
+        removeHeightObservers()
+        guard let content = window.contentView,
+              let scrollView = findScrollView(in: content),
+              let docView = scrollView.documentView else {
+            guard attempt < 20 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak window] in
+                guard let self, let window, self.popoverWindow === window else { return }
+                self.installContentHeightSync(for: window, attempt: attempt + 1)
+            }
+            return
+        }
+        pageScrollView = scrollView
+        scrollView.hasHorizontalScroller = false
+        scrollView.hasVerticalScroller = false
+        scrollView.verticalScrollElasticity = .none
+        scrollView.horizontalScrollElasticity = .none
+
+        docView.postsFrameChangedNotifications = true
+        documentFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: docView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.attachRootViewObserver()
+            self?.scheduleHeightSync()
+        }
+
+        subviewsKVO = docView.observe(\.subviews, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                self?.attachRootViewObserver()
+                self?.scheduleHeightSync()
+            }
+        }
+        attachRootViewObserver(attempt: 0)
+        scheduleHeightSync()
+    }
+
+    private func attachRootViewObserver(attempt: Int = 20) {
+        guard let docView = pageScrollView?.documentView else { return }
+        guard let rootView = docView.subviews.first(where: { !$0.isHidden }) ?? docView.subviews.first else {
+            guard attempt < 20 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.attachRootViewObserver(attempt: attempt + 1)
+                self?.scheduleHeightSync()
+            }
+            return
+        }
+        if observedRootView === rootView { return }
+        if let o = rootFrameObserver { NotificationCenter.default.removeObserver(o); rootFrameObserver = nil }
+        observedRootView = rootView
+        rootView.postsFrameChangedNotifications = true
+        rootFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: rootView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.scheduleHeightSync()
+        }
+    }
+
+    private func scheduleHeightSync() {
+        guard !heightSyncScheduled else { return }
+        heightSyncScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.heightSyncScheduled = false
+            self.syncWindowHeightToContent()
+        }
+    }
+
+    private func syncWindowHeightToContent() {
+        guard let window = popoverWindow,
+              let scrollView = pageScrollView,
+              let docView = scrollView.documentView else { return }
+        attachRootViewObserver()
+        var maxY: CGFloat = 0
+        for sub in docView.subviews where !sub.isHidden {
+            maxY = max(maxY, sub.frame.maxY)
+        }
+        let contentHeight = ceil(maxY)
+        guard contentHeight >= 140 else { return }
+
+        let screen = window.screen ?? NSScreen.main
+        let maxAllowed: CGFloat = context.agent
+            ? 1400
+            : max(320, (screen?.visibleFrame.height ?? 860) - 24)
+        let targetContentHeight = min(maxAllowed, contentHeight)
+        let needsScroll = contentHeight > maxAllowed
+        if scrollView.hasVerticalScroller != needsScroll {
+            scrollView.hasVerticalScroller = needsScroll
+            scrollView.verticalScrollElasticity = needsScroll ? .automatic : .none
+        }
+
+        let chromeHeight = window.frame.height - window.contentLayoutRect.height
+        let targetFrameHeight = targetContentHeight + chromeHeight
+        let frame = window.frame
+        if abs(frame.height - targetFrameHeight) < 1 { return }
+
+        // Keep top edge anchored right under the menu bar so the popover grows/shrinks downward.
+        let newOriginY = frame.maxY - targetFrameHeight
+        let nextFrame = NSRect(x: frame.minX, y: newOriginY.rounded(), width: frame.width, height: targetFrameHeight)
+        window.setFrame(nextFrame, display: true, animate: false)
+        if !needsScroll {
+            scrollView.contentView.scroll(to: .zero)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+    }
+
     private func togglePopoverWindow() -> Bool {
         guard let window = popoverWindow else { return false }
         let now = Date().timeIntervalSince1970
@@ -182,6 +323,7 @@ final class FleetBarModule: ExactModule {
             return false
         }
         if window.isVisible {
+            syncWindowHeightToContent()
             positionBelowStatusBarClick(window)
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -197,6 +339,7 @@ final class FleetBarModule: ExactModule {
     }
 
     private func positionBelowStatusBarClick(_ window: NSWindow) {
+        syncWindowHeightToContent()
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
