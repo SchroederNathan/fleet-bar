@@ -1,0 +1,14 @@
+{
+  "name": "fleet-bar",
+  "private": true,
+  "scripts": {
+    "check": "bun run exact2:check && bun exact.mjs contract build app.contract --json --errors-only",
+    "exact2:check": "bun scripts/check-exact2.mjs",
+    "exact2:pin": "bun scripts/pin-exact2.mjs",
+    "build": "bun exact.mjs web-build --out dist",
+    "start": "bun exact.mjs serve dist"
+  },
+  "dependencies": {
+    "@exact/login-item": "file:.exact/checkout/packages/login-item"
+  }
+}

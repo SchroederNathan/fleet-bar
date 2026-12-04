@@ -1,0 +1,31 @@
+{
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "FleetBar",
+  "short_name": "FleetBar",
+  "id": "com.nathanschroeder.fleetbar",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "com.nathanschroeder.fleetbar",
+    "name": "FleetBar"
+  },
+  "host": {
+    "web": {},
+    "macos": {
+      "minimumOS": "14.0",
+      "activationPolicy": "accessory",
+      "window": {
+        "width": 344,
+        "height": 600,
+        "minWidth": 320,
+        "minHeight": 420,
+        "keepRunning": true
+      }
+    }
+  },
+  "deploy": {
+    "store": {
+      "web": "0"
+    }
+  }
+}

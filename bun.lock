@@ -1,0 +1,15 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "fleet-bar",
+      "dependencies": {
+        "@exact/login-item": "file:.exact/checkout/packages/login-item",
+      },
+    },
+  },
+  "packages": {
+    "@exact/login-item": ["@exact/login-item@file:.exact/checkout/packages/login-item", {}],
+  }
+}
