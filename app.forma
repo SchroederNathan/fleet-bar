@@ -1,0 +1,19 @@
+forma fleetbar
+
+theme
+  accent.solid = light-dark(#0062d6, #146be0)
+  ink.on-accent = #ffffff  scheme=fixed
+  surface.card = light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.055))
+  surface.card-hover = light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.095))
+  surface.card-border = light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.10))
+  surface.meter-track = light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.13))
+  surface.meter-on-accent = light-dark(rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.30))
+  status.ok.text = light-dark(#117a2c, #38d967)
+  status.warn.text = light-dark(#ad4a00, #ffa933)
+  status.hot.text = light-dark(#c41e14, #ff665c)
+  status.ok.bar = light-dark(#1c9c3d, #30d158)
+  status.warn.bar = light-dark(#d96b00, #ff9f0a)
+  status.hot.bar = light-dark(#dc2b20, #ff453a)
+  status.ok.tint = light-dark(rgba(17, 122, 44, 0.12), rgba(56, 217, 103, 0.16))
+  status.warn.tint = light-dark(rgba(173, 74, 0, 0.12), rgba(255, 169, 51, 0.16))
+  status.hot.tint = light-dark(rgba(196, 30, 20, 0.12), rgba(255, 102, 92, 0.18))

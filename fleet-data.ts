@@ -72,6 +72,8 @@ export interface MachineView {
   batteryIcon: string;
   tabMeterPct: number;
   tabMeterTone: string;
+  statusLabel: string;
+  statusIcon: string;
   error: string;
   sensors: ThermalSensorView[];
   disks: DiskVolumeView[];
@@ -87,9 +89,16 @@ export interface FleetResponseView {
   serverPort: number;
   serverError: string;
   localId: string;
+  localEndpointUrl: string;
   onlineCount: number;
   reachableCount: number;
   totalCount: number;
+  avgCpuText: string;
+  avgCpuTone: string;
+  avgMemText: string;
+  avgMemTone: string;
+  peakTempText: string;
+  peakTempTone: string;
   statusBarCpuTemp: string;
   statusBarRamTemp: string;
   statusBarFleetMax: string;
@@ -340,6 +349,25 @@ function normalizeMachine(raw: RawRecord, units: string): MachineView {
         ? 'symbol:sf/battery.50'
         : 'symbol:sf/battery.25';
 
+  let statusLabel = 'Healthy';
+  let statusIcon = 'symbol:sf/checkmark.circle.fill';
+  if (!online) {
+    statusLabel = 'Offline';
+    statusIcon = 'symbol:sf/minus.circle';
+  } else if (!agentReachable) {
+    statusLabel = 'No agent';
+    statusIcon = 'symbol:sf/exclamationmark.circle.fill';
+  } else if (maxTempC >= 82 || thermalState === 'serious' || thermalState === 'critical') {
+    statusLabel = 'Hot';
+    statusIcon = 'symbol:sf/flame.fill';
+  } else if (memPressure === 'critical' || memPressure === 'warn' || memPct >= 85) {
+    statusLabel = 'High RAM';
+    statusIcon = 'symbol:sf/exclamationmark.triangle.fill';
+  } else if (cpuPct >= 75 || maxTempC >= 68 || memPct >= 70) {
+    statusLabel = 'Busy';
+    statusIcon = 'symbol:sf/bolt.fill';
+  }
+
   return {
     id: asStr(raw.id, 'local'),
     name,
@@ -387,6 +415,8 @@ function normalizeMachine(raw: RawRecord, units: string): MachineView {
     batteryIcon: batIcon,
     tabMeterPct: agentReachable ? Math.max(8, peakLoad) : 0,
     tabMeterTone,
+    statusLabel,
+    statusIcon,
     error: asStr(raw.error),
     sensors,
     disks,
@@ -399,11 +429,21 @@ export function normalizeFleetResponse(raw: RawRecord, units: string): FleetResp
   const local = machines.find((m) => m.isLocal) ?? machines[0];
   const reachable = machines.filter((m) => m.agentReachable);
 
+  const avgCpu = reachable.length > 0
+    ? reachable.reduce((sum, m) => sum + m.cpuPct, 0) / reachable.length
+    : 0;
+  const avgMem = reachable.length > 0
+    ? reachable.reduce((sum, m) => sum + m.memPct, 0) / reachable.length
+    : 0;
   const maxRam = reachable.reduce((acc, m) => Math.max(acc, m.memPct), 0);
   const maxTemp = reachable.reduce((acc, m) => Math.max(acc, m.tempC), 0);
   const avgTemp = reachable.length > 0
     ? reachable.reduce((sum, m) => sum + m.tempC, 0) / reachable.length
     : 0;
+
+  const serverPort = Math.round(asNum(raw.serverPort, 9472));
+  const localHost = local?.tailscaleIp || '127.0.0.1';
+  const localEndpointUrl = `http://${localHost}:${serverPort}/v1/metrics`;
 
   const statusBarCpuTemp = local
     ? `${Math.round(local.cpuPct)}% · ${formatShortTemp(local.tempC, units)}`
@@ -427,12 +467,19 @@ export function normalizeFleetResponse(raw: RawRecord, units: string): FleetResp
     magicDnsSuffix: asStr(raw.magicDnsSuffix),
     tailscaleError: asStr(raw.tailscaleError),
     serverListening: asBool(raw.serverListening, false),
-    serverPort: Math.round(asNum(raw.serverPort, 9472)),
+    serverPort,
     serverError: asStr(raw.serverError),
     localId: asStr(raw.localId, local?.id ?? 'local'),
+    localEndpointUrl,
     onlineCount,
     reachableCount,
     totalCount: Math.round(asNum(raw.totalCount, machines.length)),
+    avgCpuText: reachableCount > 0 ? `${Math.round(avgCpu)}%` : '—',
+    avgCpuTone: reachableCount > 0 ? usageTone(avgCpu) : 'muted',
+    avgMemText: reachableCount > 0 ? `${Math.round(avgMem)}%` : '—',
+    avgMemTone: reachableCount > 0 ? usageTone(avgMem) : 'muted',
+    peakTempText: maxTemp > 0 ? formatTemp(maxTemp, units) : '—',
+    peakTempTone: maxTemp > 0 ? tempTone(maxTemp, 'nominal') : 'muted',
     statusBarCpuTemp,
     statusBarRamTemp,
     statusBarFleetMax,
