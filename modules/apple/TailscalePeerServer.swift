@@ -1,6 +1,6 @@
 #if os(macOS)
 import Foundation
-import Network
+import Darwin
 
 struct TailscalePeerInfo {
     let id: String
@@ -30,7 +30,8 @@ final class TailscalePeerServer {
     private let pollQueue = DispatchQueue(label: "com.nathanschroeder.fleetbar.poll", attributes: .concurrent)
     private let stateLock = NSLock()
 
-    private var listener: NWListener?
+    private var listenFd: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
     private var port: UInt16 = 9472
     private var sharedToken: String = ""
     private var serverListening = false
@@ -56,7 +57,7 @@ final class TailscalePeerServer {
     func configure(port newPort: Int, token: String) {
         let clamped = UInt16(max(1024, min(65535, newPort)))
         stateLock.lock()
-        let portChanged = clamped != port || listener == nil
+        let portChanged = clamped != port || listenFd < 0
         port = clamped
         sharedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         stateLock.unlock()
@@ -66,45 +67,68 @@ final class TailscalePeerServer {
 
     func startServer(port listenPort: UInt16) {
         stopServer()
-        guard let nwPort = NWEndpoint.Port(rawValue: listenPort) else {
-            setServerStatus(listening: false, error: "Invalid port \(listenPort)")
+        // Use a dual-stack BSD socket instead of NWListener because NWListener skips macOS utun (Tailscale) interfaces.
+        let fd = Darwin.socket(AF_INET6, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            setServerStatus(listening: false, error: "socket() failed (\(errno))")
             return
         }
-        do {
-            let params = NWParameters.tcp
-            params.allowLocalEndpointReuse = true
-            let nw = try NWListener(using: params, on: nwPort)
-            nw.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    self?.setServerStatus(listening: true, error: "")
-                case .failed(let err):
-                    self?.setServerStatus(listening: false, error: err.localizedDescription)
-                case .cancelled:
-                    self?.setServerStatus(listening: false, error: "")
-                default:
-                    break
-                }
+        var one: Int32 = 1
+        var zero: Int32 = 0
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in6()
+        addr.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.stride)
+        addr.sin6_family = sa_family_t(AF_INET6)
+        addr.sin6_port = listenPort.bigEndian
+        addr.sin6_addr = in6addr_any
+
+        let bindOk = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.stride))
             }
-            nw.newConnectionHandler = { [weak self] conn in
-                self?.handleConnection(conn)
-            }
-            stateLock.lock()
-            listener = nw
-            stateLock.unlock()
-            nw.start(queue: serverQueue)
-        } catch {
-            setServerStatus(listening: false, error: error.localizedDescription)
         }
+        guard bindOk == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            setServerStatus(listening: false, error: "bind(:\(listenPort)) failed (\(err))")
+            return
+        }
+        guard Darwin.listen(fd, 32) == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            setServerStatus(listening: false, error: "listen() failed (\(err))")
+            return
+        }
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: serverQueue)
+        source.setEventHandler { [weak self] in
+            self?.acceptPendingConnections(listenFd: fd)
+        }
+        source.setCancelHandler {
+            Darwin.close(fd)
+        }
+        stateLock.lock()
+        listenFd = fd
+        acceptSource = source
+        serverListening = true
+        serverError = ""
+        stateLock.unlock()
+        source.resume()
     }
 
     func stopServer() {
         stateLock.lock()
-        let old = listener
-        listener = nil
+        let oldSource = acceptSource
+        acceptSource = nil
+        listenFd = -1
         serverListening = false
         stateLock.unlock()
-        old?.cancel()
+        oldSource?.cancel()
     }
 
     func pollFleet(forceTailscale: Bool, includeOffline: Bool, completion: @escaping ([String: Any]) -> Void) {
@@ -212,67 +236,88 @@ final class TailscalePeerServer {
         stateLock.unlock()
     }
 
-    private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: serverQueue)
+    private func acceptPendingConnections(listenFd: Int32) {
+        while true {
+            var storage = sockaddr_storage()
+            var len = socklen_t(MemoryLayout<sockaddr_storage>.stride)
+            let clientFd = withUnsafeMutablePointer(to: &storage) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.accept(listenFd, $0, &len)
+                }
+            }
+            if clientFd < 0 { break }
+            var one: Int32 = 1
+            setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            var tv = timeval(tv_sec: 2, tv_usec: 0)
+            setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
-        guard isAllowedPeer(connection.endpoint) else {
-            sendHttp(connection, status: "403 Forbidden", body: #"{"error":"tailscale_or_loopback_only"}"#)
+            let peerIp = Self.peerIpString(from: &storage)
+            pollQueue.async { [weak self] in
+                self?.handleClient(fd: clientFd, peerIp: peerIp)
+            }
+        }
+    }
+
+    private func handleClient(fd: Int32, peerIp: String) {
+        defer { Darwin.close(fd) }
+
+        guard isAllowedPeerIp(peerIp) else {
+            sendHttp(fd: fd, status: "403 Forbidden", body: #"{"error":"tailscale_or_loopback_only"}"#)
             return
         }
 
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, error in
-            guard let self, error == nil, let data, let req = String(data: data, encoding: .utf8) else {
-                connection.cancel()
-                return
-            }
-            let lines = req.components(separatedBy: "\r\n")
-            let first = lines.first ?? ""
-            let parts = first.split(separator: " ")
-            guard parts.count >= 2 else {
-                self.sendHttp(connection, status: "400 Bad Request", body: #"{"error":"bad_request"}"#)
-                return
-            }
-            let method = String(parts[0])
-            let path = String(parts[1]).split(separator: "?").first.map(String.init) ?? "/"
-            guard method == "GET" else {
-                self.sendHttp(connection, status: "405 Method Not Allowed", body: #"{"error":"method_not_allowed"}"#)
-                return
-            }
+        var buf = [UInt8](repeating: 0, count: 8192)
+        let n = Darwin.recv(fd, &buf, buf.count, 0)
+        guard n > 0, let req = String(bytes: buf[0..<n], encoding: .utf8) else { return }
 
-            if path == "/health" {
-                self.stateLock.lock()
-                let p = Int(self.port)
-                self.stateLock.unlock()
-                self.sendHttp(connection, status: "200 OK", body: "{\"ok\":true,\"version\":1,\"app\":\"FleetBar\",\"port\":\(p)}")
-                return
-            }
-
-            if path == "/v1/metrics" {
-                self.stateLock.lock()
-                let expectedToken = self.sharedToken
-                self.stateLock.unlock()
-                if !expectedToken.isEmpty {
-                    let authHeader = lines.first { $0.lowercased().hasPrefix("authorization:") }
-                    let supplied = authHeader?
-                        .split(separator: ":", maxSplits: 1).last?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if !Self.constantTimeEquals(supplied, "Bearer \(expectedToken)") {
-                        self.sendHttp(connection, status: "401 Unauthorized", body: #"{"error":"unauthorized"}"#)
-                        return
-                    }
-                }
-                let snap = self.currentLocalSnapshotForServer()
-                if let json = try? JSONSerialization.data(withJSONObject: snap, options: []),
-                   let body = String(data: json, encoding: .utf8) {
-                    self.sendHttp(connection, status: "200 OK", body: body)
-                } else {
-                    self.sendHttp(connection, status: "500 Internal Server Error", body: #"{"error":"encode_failed"}"#)
-                }
-                return
-            }
-
-            self.sendHttp(connection, status: "404 Not Found", body: #"{"error":"not_found"}"#)
+        let lines = req.components(separatedBy: "\r\n")
+        let first = lines.first ?? ""
+        let parts = first.split(separator: " ")
+        guard parts.count >= 2 else {
+            sendHttp(fd: fd, status: "400 Bad Request", body: #"{"error":"bad_request"}"#)
+            return
         }
+        let method = String(parts[0])
+        let path = String(parts[1]).split(separator: "?").first.map(String.init) ?? "/"
+        guard method == "GET" else {
+            sendHttp(fd: fd, status: "405 Method Not Allowed", body: #"{"error":"method_not_allowed"}"#)
+            return
+        }
+
+        if path == "/health" {
+            stateLock.lock()
+            let p = Int(port)
+            stateLock.unlock()
+            sendHttp(fd: fd, status: "200 OK", body: "{\"ok\":true,\"version\":1,\"app\":\"FleetBar\",\"port\":\(p)}")
+            return
+        }
+
+        if path == "/v1/metrics" {
+            stateLock.lock()
+            let expectedToken = sharedToken
+            stateLock.unlock()
+            if !expectedToken.isEmpty {
+                let authHeader = lines.first { $0.lowercased().hasPrefix("authorization:") }
+                let supplied = authHeader?
+                    .split(separator: ":", maxSplits: 1).last?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !Self.constantTimeEquals(supplied, "Bearer \(expectedToken)") {
+                    sendHttp(fd: fd, status: "401 Unauthorized", body: #"{"error":"unauthorized"}"#)
+                    return
+                }
+            }
+            let snap = currentLocalSnapshotForServer()
+            if let json = try? JSONSerialization.data(withJSONObject: snap, options: []),
+               let body = String(data: json, encoding: .utf8) {
+                sendHttp(fd: fd, status: "200 OK", body: body)
+            } else {
+                sendHttp(fd: fd, status: "500 Internal Server Error", body: #"{"error":"encode_failed"}"#)
+            }
+            return
+        }
+
+        sendHttp(fd: fd, status: "404 Not Found", body: #"{"error":"not_found"}"#)
     }
 
     private func currentLocalSnapshotForServer() -> [String: Any] {
@@ -300,25 +345,36 @@ final class TailscalePeerServer {
         return fresh
     }
 
-    private func sendHttp(_ connection: NWConnection, status: String, body: String) {
+    private func sendHttp(fd: Int32, status: String, body: String) {
         let payload = Data(body.utf8)
         let header = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
         var response = Data(header.utf8)
         response.append(payload)
-        connection.send(content: response, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        response.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var sent = 0
+            while sent < raw.count {
+                let wrote = Darwin.send(fd, base.advanced(by: sent), raw.count - sent, 0)
+                if wrote <= 0 { break }
+                sent += wrote
+            }
+        }
     }
 
-    private func isAllowedPeer(_ endpoint: NWEndpoint) -> Bool {
-        guard case let .hostPort(host, _) = endpoint else { return false }
-        let raw: String
-        switch host {
-        case .ipv4(let addr): raw = addr.debugDescription
-        case .ipv6(let addr): raw = addr.debugDescription
-        case .name(let name, _): raw = name
-        @unknown default: return false
+    private static func peerIpString(from storage: inout sockaddr_storage) -> String {
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let len: socklen_t = storage.ss_family == sa_family_t(AF_INET6)
+            ? socklen_t(MemoryLayout<sockaddr_in6>.stride)
+            : socklen_t(MemoryLayout<sockaddr_in>.stride)
+        let rc = withUnsafePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getnameinfo($0, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            }
         }
+        return rc == 0 ? String(cString: host) : ""
+    }
+
+    private func isAllowedPeerIp(_ raw: String) -> Bool {
         let stripped = raw.split(separator: "%").first.map(String.init) ?? raw
         let ip = stripped.hasPrefix("::ffff:") ? String(stripped.dropFirst(7)) : stripped
         if ip == "127.0.0.1" || ip == "::1" || ip == "localhost" { return true }
