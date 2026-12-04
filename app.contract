@@ -116,8 +116,6 @@ fn textTone(tone: string): string = (tone == "hot" ? "status.hot.text" : tone ==
 
 fn barTone(tone: string): string = (tone == "hot" ? "status.hot.bar" : tone == "warn" ? "status.warn.bar" : tone == "ok" ? "status.ok.bar" : "-exact-secondary-label")
 
-fn tintTone(tone: string): string = (tone == "hot" ? "status.hot.tint" : tone == "warn" ? "status.warn.tint" : tone == "ok" ? "status.ok.tint" : "surface.card")
-
 fn linkTextColor(online: bool, reachable: bool, linkType: string): string = (not online ? "-exact-secondary-label" : not reachable ? "status.warn.text" : linkType == "relay" ? "status.warn.text" : "status.ok.text")
 
 fn clampBarWidth(pct: number): string = `${min(100, max(0, round(pct)))}%`
@@ -133,7 +131,7 @@ style TabTile
   flex = 1
   min-width = 0
   :hover
-    opacity = 0.88
+    opacity = 0.85
   :active
     opacity = 0.72
 
@@ -143,27 +141,41 @@ style Pill
   align-items = "center"
   justify-content = "center"
   box-sizing = "border-box"
-  min-height = 25
+  min-height = 24
   padding = "3px 9px"
   border-radius = 7
   :hover
-    opacity = 0.86
+    opacity = 0.85
   :active
     opacity = 0.72
 
-style CopyChip
+style CopyInline
   display = "flex"
   flex-direction = "row"
   align-items = "center"
   gap = 5
   box-sizing = "border-box"
   min-height = 24
-  padding = "2px 8px"
+  padding = "2px 6px"
   border-radius = 6
-  background-color = "surface.card"
-  border = "1px solid surface.card-border"
   :hover
-    background-color = "surface.card-hover"
+    background-color = "surface.hover"
+  :active
+    opacity = 0.76
+
+style SecondaryButton
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  justify-content = "center"
+  gap = 5
+  box-sizing = "border-box"
+  min-height = 24
+  padding = "3px 10px"
+  border-radius = 7
+  background-color = "surface.pill"
+  :hover
+    background-color = "surface.hover"
   :active
     opacity = 0.76
 
@@ -174,38 +186,27 @@ style MenuRow
   gap = 8
   box-sizing = "border-box"
   min-height = 25
-  padding = "3px 10px"
-  border-radius = 7
+  padding = "3px 8px"
+  border-radius = 6
   align-self = "stretch"
   text-align = "left"
   :hover
-    background-color = "surface.card-hover"
+    background-color = "surface.hover"
 
-style MachineCardRow
+style MachineRow
   display = "flex"
   flex-direction = "column"
   align-items = "stretch"
-  gap = 5
+  gap = 4
   box-sizing = "border-box"
-  padding = "8px 10px"
-  border-radius = 10
-  background-color = "surface.card"
-  border = "1px solid surface.card-border"
+  padding = "7px 8px"
+  border-radius = 8
   align-self = "stretch"
   text-align = "left"
   :hover
-    background-color = "surface.card-hover"
+    background-color = "surface.hover"
   :active
     opacity = 0.84
-
-style SurfaceCard
-  display = "flex"
-  flex-direction = "column"
-  box-sizing = "border-box"
-  padding = "9px 10px"
-  border-radius = 10
-  background-color = "surface.card"
-  border = "1px solid surface.card-border"
 
 component App
   state barDisplay = "cpu-temp" persist
@@ -381,10 +382,10 @@ component App
           text statusText font-variant-numeric="tabular-nums"
 
       column width="100%" height="100%"
-        // Top CodexBar-style tab strip aligned to 10px outer rail with 8px gaps and concentric 8px radius
-        row role="tablist" aria-label="Machines" gap=8 padding="10px 10px 6px 10px"
+        // Top CodexBar-style tab strip aligned to 14px rail: transparent inactive tabs, accent active tab
+        row role="tablist" aria-label="Machines" gap=8 padding="10px 14px 6px 14px"
           button role="tab" appearance="none" aria-selected=(selectedTab == "overview" and not showSettings)
-            class=TabTile background-color=(selectedTab == "overview" and not showSettings ? "accent.solid" : "surface.card")
+            class=TabTile background-color=(selectedTab == "overview" and not showSettings ? "accent.solid" : "transparent")
             press=selectOverview testId="tab-overview"
             image "symbol:sf/square.grid.2x2" width=15 height=15 object-fit="contain" aria-hidden=true
               color=(selectedTab == "overview" and not showSettings ? "ink.on-accent" : "-exact-secondary-label")
@@ -394,7 +395,7 @@ component App
 
           for m in tabMachines key=m.id
             button role="tab" appearance="none" aria-selected=(selectedTab == m.id and not showSettings)
-              class=TabTile background-color=(selectedTab == m.id and not showSettings ? "accent.solid" : "surface.card")
+              class=TabTile background-color=(selectedTab == m.id and not showSettings ? "accent.solid" : "transparent")
               press=selectMachine(m.id) testId=`tab-${m.id}`
               image m.icon width=15 height=15 object-fit="contain" aria-hidden=true
                 color=(selectedTab == m.id and not showSettings ? "ink.on-accent" : "-exact-secondary-label")
@@ -405,84 +406,86 @@ component App
                 view height=2.5 width=clampBarWidth(m.tabMeterPct) border-radius=2
                   background-color=(selectedTab == m.id and not showSettings ? "ink.on-accent" : barTone(m.tabMeterTone))
 
-        // Secondary pill selector row aligned to 10px rail with 8px gaps
+        // Secondary pill selector row aligned to 14px rail: transparent inactive items, accent active pill
         if not showSettings
           if not hasSelectedMachine
-            row gap=8 padding="2px 10px 8px 10px" align-items="center"
-              button appearance="none" class=Pill background-color=(not includeOffline ? "accent.solid" : "surface.card")
+            row gap=8 padding="2px 14px 8px 14px" align-items="center"
+              button appearance="none" class=Pill background-color=(not includeOffline ? "accent.solid" : "transparent")
                 press=setOverviewFilter(false) testId="filter-online"
                 text `Online (${fleet.onlineCount})` font="-exact-caption-1" font-weight=600
-                  color=(not includeOffline ? "ink.on-accent" : "-exact-label")
-              button appearance="none" class=Pill background-color=(includeOffline ? "accent.solid" : "surface.card")
+                  color=(not includeOffline ? "ink.on-accent" : "-exact-secondary-label")
+              button appearance="none" class=Pill background-color=(includeOffline ? "accent.solid" : "transparent")
                 press=setOverviewFilter(true) testId="filter-all"
                 text `All Tailnet (${fleet.totalCount})` font="-exact-caption-1" font-weight=600
-                  color=(includeOffline ? "ink.on-accent" : "-exact-label")
+                  color=(includeOffline ? "ink.on-accent" : "-exact-secondary-label")
           else
-            row gap=8 padding="2px 10px 8px 10px" align-items="center"
-              button appearance="none" class=Pill flex=1 background-color=(machineView == "summary" ? "accent.solid" : "surface.card")
+            row gap=8 padding="2px 14px 8px 14px" align-items="center"
+              button appearance="none" class=Pill flex=1 background-color=(machineView == "summary" ? "accent.solid" : "transparent")
                 press=setMachineView("summary") testId="pill-summary"
                 text "Summary" font="-exact-caption-1" font-weight=600
-                  color=(machineView == "summary" ? "ink.on-accent" : "-exact-label")
-              button appearance="none" class=Pill flex=1 background-color=(machineView == "sensors" ? "accent.solid" : "surface.card")
+                  color=(machineView == "summary" ? "ink.on-accent" : "-exact-secondary-label")
+              button appearance="none" class=Pill flex=1 background-color=(machineView == "sensors" ? "accent.solid" : "transparent")
                 press=setMachineView("sensors") testId="pill-sensors"
                 text "Sensors" font="-exact-caption-1" font-weight=600
-                  color=(machineView == "sensors" ? "ink.on-accent" : "-exact-label")
-              button appearance="none" class=Pill flex=1 background-color=(machineView == "processes" ? "accent.solid" : "surface.card")
+                  color=(machineView == "sensors" ? "ink.on-accent" : "-exact-secondary-label")
+              button appearance="none" class=Pill flex=1 background-color=(machineView == "processes" ? "accent.solid" : "transparent")
                 press=setMachineView("processes") testId="pill-processes"
                 text "Processes" font="-exact-caption-1" font-weight=600
-                  color=(machineView == "processes" ? "ink.on-accent" : "-exact-label")
-              button appearance="none" class=Pill flex=1 background-color=(machineView == "storage" ? "accent.solid" : "surface.card")
+                  color=(machineView == "processes" ? "ink.on-accent" : "-exact-secondary-label")
+              button appearance="none" class=Pill flex=1 background-color=(machineView == "storage" ? "accent.solid" : "transparent")
                 press=setMachineView("storage") testId="pill-storage"
                 text "Storage" font="-exact-caption-1" font-weight=600
-                  color=(machineView == "storage" ? "ink.on-accent" : "-exact-label")
+                  color=(machineView == "storage" ? "ink.on-accent" : "-exact-secondary-label")
 
-        view height=1 width="100%" background-color="-exact-separator"
+        view padding="0px 14px"
+          view height=1 width="100%" background-color="-exact-separator"
 
-        // Main scrollable content area aligned to 10px outer rail
+        // Main scrollable content area directly on the popover surface (no nested cards)
         scroll flex=1 min-height=0 id="content-scroll"
           if showSettings
-            column padding="10px 10px 10px 10px" gap=10 testId="settings-panel"
+            column padding="12px 14px 12px 14px" gap=12 testId="settings-panel"
               row align-items="center" gap=8
                 text "Settings" role="heading" aria-level=1 font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1
-                button appearance="none" class=CopyChip press=closeSettings testId="settings-done"
+                button appearance="none" class=SecondaryButton press=closeSettings testId="settings-done"
                   text "Done" font="-exact-caption-1" font-weight=600 color="-exact-label"
 
-              column class=SurfaceCard gap=10
-                column gap=6
-                  text "Menu Bar Readout" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
-                  row role="radiogroup" aria-label="Menu Bar Readout" gap=8
-                    button role="radio" appearance="none" aria-checked=(barDisplay == "cpu-temp") aria-label="CPU and temperature"
-                      class=Pill background-color=(barDisplay == "cpu-temp" ? "accent.solid" : "surface.card") flex=1 press=setBarDisplay("cpu-temp") testId="mode-cpu-temp"
-                      text "CPU+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "cpu-temp" ? "ink.on-accent" : "-exact-label")
-                    button role="radio" appearance="none" aria-checked=(barDisplay == "ram-temp") aria-label="Memory and temperature"
-                      class=Pill background-color=(barDisplay == "ram-temp" ? "accent.solid" : "surface.card") flex=1 press=setBarDisplay("ram-temp") testId="mode-ram-temp"
-                      text "RAM+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "ram-temp" ? "ink.on-accent" : "-exact-label")
-                    button role="radio" appearance="none" aria-checked=(barDisplay == "fleet-max") aria-label="Fleet peak load"
-                      class=Pill background-color=(barDisplay == "fleet-max" ? "accent.solid" : "surface.card") flex=1 press=setBarDisplay("fleet-max") testId="mode-fleet-max"
-                      text "Peak" font="-exact-caption-2" font-weight=600 color=(barDisplay == "fleet-max" ? "ink.on-accent" : "-exact-label")
-                    button role="radio" appearance="none" aria-checked=(barDisplay == "icon") aria-label="Menu bar icon only"
-                      class=Pill background-color=(barDisplay == "icon" ? "accent.solid" : "surface.card") flex=1 press=setBarDisplay("icon") testId="mode-icon"
-                      text "Icon" font="-exact-caption-2" font-weight=600 color=(barDisplay == "icon" ? "ink.on-accent" : "-exact-label")
+              column gap=6
+                text "Menu Bar Readout" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                row role="radiogroup" aria-label="Menu Bar Readout" gap=8
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "cpu-temp") aria-label="CPU and temperature"
+                    class=Pill background-color=(barDisplay == "cpu-temp" ? "accent.solid" : "surface.pill") flex=1 press=setBarDisplay("cpu-temp") testId="mode-cpu-temp"
+                    text "CPU+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "cpu-temp" ? "ink.on-accent" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "ram-temp") aria-label="Memory and temperature"
+                    class=Pill background-color=(barDisplay == "ram-temp" ? "accent.solid" : "surface.pill") flex=1 press=setBarDisplay("ram-temp") testId="mode-ram-temp"
+                    text "RAM+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "ram-temp" ? "ink.on-accent" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "fleet-max") aria-label="Fleet peak load"
+                    class=Pill background-color=(barDisplay == "fleet-max" ? "accent.solid" : "surface.pill") flex=1 press=setBarDisplay("fleet-max") testId="mode-fleet-max"
+                    text "Peak" font="-exact-caption-2" font-weight=600 color=(barDisplay == "fleet-max" ? "ink.on-accent" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "icon") aria-label="Menu bar icon only"
+                    class=Pill background-color=(barDisplay == "icon" ? "accent.solid" : "surface.pill") flex=1 press=setBarDisplay("icon") testId="mode-icon"
+                    text "Icon" font="-exact-caption-2" font-weight=600 color=(barDisplay == "icon" ? "ink.on-accent" : "-exact-label")
 
-                row gap=10 align-items="center"
-                  column gap=6 flex=1
-                    text "Units" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
-                    row role="radiogroup" aria-label="Temperature units" gap=8
-                      button role="radio" appearance="none" aria-checked=(units == "C") aria-label="Celsius"
-                        class=Pill background-color=(units == "C" ? "accent.solid" : "surface.card") flex=1 press=setUnits("C") testId="unit-c"
-                        text "°C" font="-exact-caption-1" font-weight=600 color=(units == "C" ? "ink.on-accent" : "-exact-label")
-                      button role="radio" appearance="none" aria-checked=(units == "F") aria-label="Fahrenheit"
-                        class=Pill background-color=(units == "F" ? "accent.solid" : "surface.card") flex=1 press=setUnits("F") testId="unit-f"
-                        text "°F" font="-exact-caption-1" font-weight=600 color=(units == "F" ? "ink.on-accent" : "-exact-label")
-                  column gap=6 flex=1
-                    text "Refresh" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
-                    row role="radiogroup" aria-label="Refresh interval" gap=8
-                      for sec in [2, 5, 10] key=sec
-                        button role="radio" appearance="none" aria-checked=(pollSec == sec) aria-label=`Every ${sec} ${sec == 1 ? "second" : "seconds"}`
-                          class=Pill background-color=(pollSec == sec ? "accent.solid" : "surface.card") flex=1 press=setPollSec(sec) testId=`poll-${sec}`
-                          text `${sec}s` font="-exact-caption-2" font-weight=600 color=(pollSec == sec ? "ink.on-accent" : "-exact-label")
+              row gap=10 align-items="center"
+                column gap=6 flex=1
+                  text "Units" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                  row role="radiogroup" aria-label="Temperature units" gap=8
+                    button role="radio" appearance="none" aria-checked=(units == "C") aria-label="Celsius"
+                      class=Pill background-color=(units == "C" ? "accent.solid" : "surface.pill") flex=1 press=setUnits("C") testId="unit-c"
+                      text "°C" font="-exact-caption-1" font-weight=600 color=(units == "C" ? "ink.on-accent" : "-exact-label")
+                    button role="radio" appearance="none" aria-checked=(units == "F") aria-label="Fahrenheit"
+                      class=Pill background-color=(units == "F" ? "accent.solid" : "surface.pill") flex=1 press=setUnits("F") testId="unit-f"
+                      text "°F" font="-exact-caption-1" font-weight=600 color=(units == "F" ? "ink.on-accent" : "-exact-label")
+                column gap=6 flex=1
+                  text "Refresh" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                  row role="radiogroup" aria-label="Refresh interval" gap=8
+                    for sec in [2, 5, 10] key=sec
+                      button role="radio" appearance="none" aria-checked=(pollSec == sec) aria-label=`Every ${sec} ${sec == 1 ? "second" : "seconds"}`
+                        class=Pill background-color=(pollSec == sec ? "accent.solid" : "surface.pill") flex=1 press=setPollSec(sec) testId=`poll-${sec}`
+                        text `${sec}s` font="-exact-caption-2" font-weight=600 color=(pollSec == sec ? "ink.on-accent" : "-exact-label")
 
-              column class=SurfaceCard gap=8
+              view height=1 width="100%" background-color="-exact-separator"
+
+              column gap=8
                 row align-items="center" gap=8
                   text "Tailscale Peer Server" font="-exact-caption-1" font-weight=600 color="-exact-label" flex=1
                   text (fleet.serverListening ? `Listening :${fleet.serverPort}` : "Offline") font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums"
@@ -492,7 +495,7 @@ component App
                   input value=portDraft input=editPort submit=saveServerConfig inputmode="numeric" aria-label="Peer server port" flex=1 min-width=0 testId="port-input"
                   button appearance="none" class=Pill background-color="accent.solid" press=saveServerConfig testId="save-server"
                     text "Apply" font="-exact-caption-1" font-weight=600 color="ink.on-accent"
-                row gap=8 align-items="center"
+                row gap=10 align-items="center"
                   text "Token" font="-exact-caption-1" color="-exact-secondary-label" width="3rem"
                   input value=tokenDraft input=editToken submit=saveServerConfig placeholder="e.g. fleet-secret-key" aria-label="Shared fleet token" flex=1 min-width=0 testId="token-input"
                 if settingsStatus != ""
@@ -500,85 +503,91 @@ component App
                 row align-items="center" gap=6
                   text "Endpoint" font="-exact-caption-2" color="-exact-secondary-label"
                   view flex=1
-                  button appearance="none" class=CopyChip press=copyAddress(fleet.localEndpointUrl) aria-label=`Copy ${fleet.localEndpointUrl}` testId="copy-endpoint"
-                    text (copiedLabel == fleet.localEndpointUrl ? "Copied endpoint" : `:${fleet.serverPort}/v1/metrics`) font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-label"
+                  button appearance="none" class=CopyInline press=copyAddress(fleet.localEndpointUrl) aria-label=`Copy ${fleet.localEndpointUrl}` testId="copy-endpoint"
+                    text (copiedLabel == fleet.localEndpointUrl ? "Copied endpoint" : `:${fleet.serverPort}/v1/metrics`) font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                     image (copiedLabel == fleet.localEndpointUrl ? "symbol:checkmark" : "symbol:copy") width=11 height=11 object-fit="contain"
                       color=(copiedLabel == fleet.localEndpointUrl ? "status.ok.text" : "-exact-secondary-label") aria-hidden=true
 
           else if not hasSelectedMachine
             // OVERVIEW PANEL
-            column padding="10px 10px 10px 10px" gap=10 testId="overview-panel"
-              row align-items="center" gap=8
+            column padding="10px 0px 6px 0px" gap=8 testId="overview-panel"
+              row align-items="center" gap=8 padding="0px 14px"
                 text "Fleet Overview" role="heading" aria-level=1 font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1
                 text fleet.fleetSummaryBadge font="-exact-caption-1" font-weight=500 font-variant-numeric="tabular-nums" color="-exact-secondary-label" testId="fleet-summary"
 
-              // Compact 3-tile Fleet Health strip
-              row gap=8 testId="fleet-kpi-strip"
-                column class=SurfaceCard flex=1 gap=2 align-items="center"
+              // Clean CodexBar-style typographic KPI row (no boxes or vertical borders)
+              row align-items="center" gap=12 padding="0px 14px 2px 14px" testId="fleet-kpi-strip"
+                column flex=1 gap=1
                   text "Avg CPU" font="-exact-caption-2" color="-exact-secondary-label"
-                  text fleet.avgCpuText font="-exact-subheadline" font-weight=700 font-variant-numeric="tabular-nums" color=textTone(fleet.avgCpuTone)
-                column class=SurfaceCard flex=1 gap=2 align-items="center"
+                  text fleet.avgCpuText font="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="-exact-label"
+                column flex=1 gap=1
                   text "Avg RAM" font="-exact-caption-2" color="-exact-secondary-label"
-                  text fleet.avgMemText font="-exact-subheadline" font-weight=700 font-variant-numeric="tabular-nums" color=textTone(fleet.avgMemTone)
-                column class=SurfaceCard flex=1 gap=2 align-items="center"
+                  text fleet.avgMemText font="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="-exact-label"
+                column flex=1 gap=1 align-items="flex-end"
                   text "Peak Temp" font="-exact-caption-2" color="-exact-secondary-label"
-                  text fleet.peakTempText font="-exact-subheadline" font-weight=700 font-variant-numeric="tabular-nums" color=textTone(fleet.peakTempTone)
+                  text fleet.peakTempText font="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums"
+                    color=(fleet.peakTempTone == "hot" ? "status.hot.text" : "-exact-label")
+
+              view padding="0px 14px"
+                view height=1 width="100%" background-color="-exact-separator"
 
               if not fleet.tailscaleAvailable
-                column class=SurfaceCard gap=3 testId="tailscale-warning"
+                column padding="2px 14px" gap=2 testId="tailscale-warning"
                   text "Tailscale CLI unavailable" font="-exact-caption-1" font-weight=600 color="status.warn.text"
                   text (fleet.tailscaleError == "" ? "Showing this Mac only. Install Tailscale CLI to discover peers." : fleet.tailscaleError) font="-exact-caption-2" color="-exact-secondary-label"
 
-              column gap=8
+              column padding="0px 6px" gap=4
                 for m in overviewMachines key=m.id
-                  button appearance="none" class=MachineCardRow press=selectMachine(m.id) testId=`card-${m.id}`
+                  button appearance="none" class=MachineRow press=selectMachine(m.id) testId=`card-${m.id}`
                     row align-items="center" gap=6 width="100%"
-                      image m.statusIcon width=12 height=12 object-fit="contain" color=textTone(m.tabMeterTone) aria-hidden=true
                       text m.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1 text-align="left"
-                      row align-items="center" gap=4 padding="2px 6px" border-radius=5 background-color=tintTone(m.tabMeterTone)
-                        text (m.agentReachable ? `${m.statusLabel} · ${m.tempText}` : m.statusLabel) font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums" color=textTone(m.tabMeterTone) testId=`card-stats-${m.id}`
+                      text (m.agentReachable ? `${m.statusLabel} · ${m.tempText}` : m.statusLabel) font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums"
+                        color=(m.tabMeterTone == "hot" ? "status.hot.text" : m.tabMeterTone == "warn" ? "status.warn.text" : "-exact-secondary-label") testId=`card-stats-${m.id}`
                       image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
 
                     row align-items="center" gap=6 width="100%"
                       text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1 text-align="left"
                       if m.agentReachable
-                        text m.linkBadge font="-exact-caption-2" font-weight=500 font-variant-numeric="tabular-nums" color=linkTextColor(m.online, m.agentReachable, m.linkType)
+                        text m.linkBadge font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
 
                     if m.agentReachable
-                      row gap=10 width="100%"
+                      row gap=12 width="100%" padding="2px 0px 0px 0px"
                         column flex=1 gap=3
                           row align-items="center" width="100%"
                             text "CPU" font="-exact-caption-2" color="-exact-secondary-label" flex=1 text-align="left"
-                            text m.cpuText font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums" color=textTone(m.cpuTone)
-                          ToneBar(pct=m.cpuPct, tone=m.cpuTone, barHeight=3.5)
+                            text m.cpuText font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label"
+                          ToneBar(pct=m.cpuPct, tone=m.cpuTone, barHeight=5)
                         column flex=1 gap=3
                           row align-items="center" width="100%"
                             text "RAM" font="-exact-caption-2" color="-exact-secondary-label" flex=1 text-align="left"
-                            text m.memText font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums" color=textTone(m.memTone)
-                          ToneBar(pct=m.memPct, tone=m.memTone, barHeight=3.5)
+                            text m.memText font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label"
+                          ToneBar(pct=m.memPct, tone=m.memTone, barHeight=5)
                     else if m.error != ""
                       text m.error font="-exact-caption-2" color="status.warn.text" text-align="left"
 
           else
             // SINGLE MACHINE DETAIL PANEL
             for m in selectedList key=m.id
-              column padding="10px 10px 10px 10px" gap=10 testId="machine-panel"
-                // Header: bold machine name + clickable >=24px IP copy chip + subtitle + link status
-                column gap=3
+              column padding="10px 0px 6px 0px" gap=9 testId="machine-panel"
+                // CodexBar-style header: bold title + borderless IP copy on right, subtitle + link below
+                column padding="0px 14px" gap=2
                   row align-items="center" gap=8
                     text m.name role="heading" aria-level=1 font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1 testId="machine-title"
                     if m.tailscaleIp != ""
-                      button appearance="none" class=CopyChip press=copyAddress(m.tailscaleIp) aria-label=`Copy Tailscale IP ${m.tailscaleIp}` testId="copy-ip"
+                      button appearance="none" class=CopyInline press=copyAddress(m.tailscaleIp) aria-label=`Copy Tailscale IP ${m.tailscaleIp}` testId="copy-ip"
                         text (copiedLabel == m.tailscaleIp ? "Copied" : m.tailscaleIp) font="-exact-caption-1" font-variant-numeric="tabular-nums"
-                          color=(copiedLabel == m.tailscaleIp ? "status.ok.text" : "-exact-label") testId="machine-ip"
+                          color=(copiedLabel == m.tailscaleIp ? "status.ok.text" : "-exact-secondary-label") testId="machine-ip"
                         image (copiedLabel == m.tailscaleIp ? "symbol:checkmark" : "symbol:copy") width=11 height=11 object-fit="contain"
                           color=(copiedLabel == m.tailscaleIp ? "status.ok.text" : "-exact-secondary-label") aria-hidden=true
                   row align-items="center" gap=8
                     text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1
-                    text m.linkBadge font="-exact-caption-2" font-weight=600 color=linkTextColor(m.online, m.agentReachable, m.linkType)
+                    text m.linkBadge font="-exact-caption-2" font-weight=500 color=linkTextColor(m.online, m.agentReachable, m.linkType)
+
+                view padding="0px 14px"
+                  view height=1 width="100%" background-color="-exact-separator"
 
                 if not m.agentReachable
-                  column class=SurfaceCard gap=8 testId="machine-offline-banner"
+                  column padding="2px 14px" gap=8 testId="machine-offline-banner"
                     row align-items="center" gap=6
                       image m.statusIcon width=14 height=14 object-fit="contain" color=(m.online ? "status.warn.text" : "status.hot.text") aria-hidden=true
                       text (m.online ? "FleetBar agent not reachable" : "Machine is offline on Tailscale") font="-exact-footnote" font-weight=600 color=(m.online ? "status.warn.text" : "status.hot.text")
@@ -587,63 +596,69 @@ component App
                       button appearance="none" class=Pill background-color="accent.solid" press=refreshNow testId="offline-retry"
                         text "Retry connection" font="-exact-caption-1" font-weight=600 color="ink.on-accent"
                       if m.tailscaleIp != ""
-                        button appearance="none" class=CopyChip press=copyAddress(m.tailscaleIp) aria-label=`Copy ${m.tailscaleIp}`
+                        button appearance="none" class=SecondaryButton press=copyAddress(m.tailscaleIp) aria-label=`Copy ${m.tailscaleIp}`
                           text "Copy IP" font="-exact-caption-1" font-weight=500 color="-exact-label"
 
                 else if machineView == "summary"
-                  column gap=10 testId="machine-summary"
-                    column class=SurfaceCard gap=9
-                      MetricRow(label="CPU", value=m.cpuText, detail=m.cpuDetail, pct=m.cpuPct, tone=m.cpuTone, sparkPath=m.cpuSparkPath, showSpark=true, id="metric-cpu")
-                      MetricRow(label="Memory", value=m.memText, detail=m.memDetail, pct=m.memPct, tone=m.memTone, sparkPath=m.memSparkPath, showSpark=true, id="metric-mem")
-                      MetricRow(label="Thermal", value=m.tempText, detail=m.thermalDetail, pct=min(100, max(0, (m.tempC - 25) * 1.33)), tone=m.thermalTone, sparkPath="", showSpark=false, id="metric-thermal")
-                      MetricRow(label="GPU", value=m.gpuText, detail=m.gpuDetail, pct=m.gpuPct, tone=m.gpuTone, sparkPath="", showSpark=false, id="metric-gpu")
+                  column gap=9 testId="machine-summary"
+                    column padding="0px 14px" gap=9
+                      MetricRow(headline=`CPU ${m.cpuText}`, meta=m.cpuDetail, caption="", pct=m.cpuPct, tone=m.cpuTone, id="metric-cpu")
+                      MetricRow(headline=`Memory ${m.memText}`, meta=m.memDetail, caption="", pct=m.memPct, tone=m.memTone, id="metric-mem")
+                      MetricRow(headline=`Thermal ${m.tempText}`, meta=m.thermalDetail, caption="", pct=min(100, max(0, (m.tempC - 25) * 1.33)), tone=m.thermalTone, id="metric-thermal")
+                      MetricRow(headline=`GPU ${m.gpuText}`, meta=m.gpuDetail, caption="", pct=m.gpuPct, tone=m.gpuTone, id="metric-gpu")
 
-                    column class=SurfaceCard gap=5
-                      row align-items="center" gap=6
-                        image "symbol:sf/internaldrive" width=12 height=12 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
-                        text "Storage" font="-exact-caption-1" color="-exact-secondary-label" width="3.8rem"
-                        text m.diskSummaryText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1 testId="metric-disk"
-                      row align-items="center" gap=6
-                        image "symbol:sf/network" width=12 height=12 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
-                        text "Network" font="-exact-caption-1" color="-exact-secondary-label" width="3.8rem"
-                        text m.netText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1 testId="metric-net"
+                    view padding="0px 14px"
+                      view height=1 width="100%" background-color="-exact-separator"
+
+                    // CodexBar-style 2-column flat stat grid for Storage, Network, and optional Battery
+                    column padding="0px 14px" gap=8
+                      row gap=12 align-items="flex-start"
+                        column flex=1 gap=2
+                          text "Storage" font="-exact-caption-2" color="-exact-secondary-label"
+                          text m.diskSummaryText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label" testId="metric-disk"
+                        column flex=1 gap=2
+                          text "Network" font="-exact-caption-2" color="-exact-secondary-label"
+                          text m.netText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label" testId="metric-net"
                       if m.batteryPresent
-                        row align-items="center" gap=6 testId="metric-battery"
-                          image m.batteryIcon width=12 height=12 object-fit="contain" color="status.ok.text" aria-hidden=true
-                          text "Battery" font="-exact-caption-1" color="-exact-secondary-label" width="3.8rem"
-                          text m.batteryText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1
+                        column gap=2 testId="metric-battery"
+                          text "Battery" font="-exact-caption-2" color="-exact-secondary-label"
+                          text m.batteryText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label"
 
-                    // Context drill-down rows inside scroll so narrow heights never clip telemetry
-                    column gap=4
-                      button appearance="none" class=MenuRow background-color="surface.card" press=setMachineView("sensors") testId="row-sensors"
+                    view padding="0px 14px"
+                      view height=1 width="100%" background-color="-exact-separator"
+
+                    // Flat CodexBar-style drill-down menu rows aligned strictly to 14px rail
+                    column padding="0px 6px" gap=1
+                      button appearance="none" class=MenuRow press=setMachineView("sensors") testId="row-sensors"
                         text "Thermal Sensors" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
                         text `${m.sensors.length} live` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                         image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
-                      button appearance="none" class=MenuRow background-color="surface.card" press=setMachineView("processes") testId="row-processes"
+                      button appearance="none" class=MenuRow press=setMachineView("processes") testId="row-processes"
                         text "Top Processes" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
                         text `${m.processes.length} active` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                         image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
-                      button appearance="none" class=MenuRow background-color="surface.card" press=setMachineView("storage") testId="row-storage"
+                      button appearance="none" class=MenuRow press=setMachineView("storage") testId="row-storage"
                         text "Storage & Volumes" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
                         text `${m.disks.length} mounted` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                         image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
 
                 else if machineView == "sensors"
-                  column class=SurfaceCard gap=8 testId="machine-sensors"
+                  column padding="0px 14px" gap=9 testId="machine-sensors"
                     row align-items="center"
-                      text `Peak ${m.tempText} · ${m.thermalState}` font="-exact-caption-1" font-weight=600 color=textTone(m.thermalTone) flex=1
+                      text `Peak ${m.tempText} · ${m.thermalState}` font="-exact-caption-1" font-weight=600 color="-exact-label" flex=1
                       text m.fanText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                     for s in m.sensors key=s.name
-                      column gap=3
+                      column gap=4
                         row align-items="center"
                           text s.name font="-exact-caption-1" color="-exact-label" flex=1
-                          text s.tempText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color=textTone(s.tone)
-                        ToneBar(pct=s.fillPct, tone=s.tone, barHeight=3.5)
+                          text s.tempText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums"
+                            color=(s.tone == "hot" ? "status.hot.text" : "-exact-label")
+                        ToneBar(pct=s.fillPct, tone=s.tone, barHeight=5)
                     if m.sensors.length == 0
                       text "No temperature sensors reported." font="-exact-caption-1" color="-exact-secondary-label"
 
                 else if machineView == "processes"
-                  column class=SurfaceCard gap=6 testId="machine-processes"
+                  column padding="0px 14px" gap=6 testId="machine-processes"
                     row align-items="center"
                       text "Process" font="-exact-caption-2" font-weight=600 color="-exact-secondary-label" flex=1
                       text "CPU" font="-exact-caption-2" font-weight=600 color="-exact-secondary-label" width="3.6rem" text-align="right"
@@ -658,30 +673,29 @@ component App
                       text "No active processes reported." font="-exact-caption-1" color="-exact-secondary-label"
 
                 else if machineView == "storage"
-                  column class=SurfaceCard gap=10 testId="machine-storage"
+                  column padding="0px 14px" gap=10 testId="machine-storage"
                     for d in m.disks key=d.mount
                       column gap=4
                         row align-items="center" gap=6
-                          image (d.external ? "symbol:sf/externaldrive" : "symbol:sf/internaldrive") width=13 height=13 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
-                          text d.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1
-                          text d.usedPctText font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color=textTone(d.tone)
-                        ToneBar(pct=d.usedPct, tone=d.tone, barHeight=4)
-                        row align-items="center"
-                          text d.usedText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label" flex=1
+                          text `${d.name} ${d.usedPctText}` font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label" flex=1
                           text d.freeText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+                        ToneBar(pct=d.usedPct, tone=d.tone, barHeight=5.5)
+                        text d.usedText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
                     if m.disks.length == 0
                       text "No mounted volumes reported." font="-exact-caption-1" color="-exact-secondary-label"
 
         if showAbout
-          view height=1 width="100%" background-color="-exact-separator"
-          column padding="8px 10px" gap=2 testId="about-panel"
+          view padding="0px 14px"
+            view height=1 width="100%" background-color="-exact-separator"
+          column padding="8px 14px" gap=2 testId="about-panel"
             text "FleetBar v0.1.0 · Tailscale Fleet Monitor" font="-exact-caption-1" font-weight=600 color="-exact-label"
             text (fleet.magicDnsSuffix != "" ? `Tailnet: ${fleet.magicDnsSuffix} · Port ${fleet.serverPort}` : `Local endpoint: :${fleet.serverPort}`) font="-exact-caption-2" color="-exact-secondary-label"
 
-        view height=1 width="100%" background-color="-exact-separator"
+        view padding="0px 14px"
+          view height=1 width="100%" background-color="-exact-separator"
 
-        // CodexBar-style bottom menu rows aligned strictly to 10px rail with 4px vertical spacing and >=26px height
-        column padding="6px 10px 8px 10px" gap=4
+        // CodexBar-style bottom menu rows aligned strictly to 14px text rail (6px outer + 8px inner)
+        column padding="6px 6px 8px 6px" gap=2
           button appearance="none" class=MenuRow press=refreshNow aria-keyshortcuts="Meta+r" testId="action-refresh"
             text (pending(fleet) ? "Refreshing…" : "Refresh") font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
             text formatShortcut("Meta+r") font="-exact-caption-1" color="-exact-secondary-label"
@@ -712,31 +726,19 @@ component ToneBar
     view height=barHeight width="100%" border-radius=3 background-color="surface.meter-track" overflow="hidden"
       view height=barHeight width=clampBarWidth(pct) border-radius=3 background-color=barTone(tone)
 
-component Sparkline
-  props
-    pathData: string
-    tone: string
-  view
-    svg width=60 height=16 viewBox="0 0 64 18" aria-hidden=true
-      path d=pathData fill="none" stroke=barTone(tone) stroke-width=2 stroke-linecap="round" stroke-linejoin="round"
-
 component MetricRow
   props
-    label: string
-    value: string
-    detail: string
+    headline: string
+    meta: string
+    caption: string
     pct: number
     tone: string
-    sparkPath: string
-    showSpark: bool
     id: string
   view
-    column gap=3 testId=id
-      row align-items="center" gap=6
-        text label font="-exact-footnote" font-weight=600 color="-exact-label" width="3.8rem"
-        if showSpark
-          Sparkline(pathData=sparkPath, tone=tone)
-        view flex=1
-        text value font="-exact-footnote" font-weight=700 font-variant-numeric="tabular-nums" color=textTone(tone)
-      ToneBar(pct=pct, tone=tone, barHeight=4)
-      text detail font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+    column gap=4 testId=id
+      row align-items="center" gap=8
+        text headline font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color="-exact-label" flex=1
+        text meta font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+      ToneBar(pct=pct, tone=tone, barHeight=5.5)
+      if caption != ""
+        text caption font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"

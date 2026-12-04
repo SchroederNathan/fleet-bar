@@ -313,10 +313,11 @@ function normalizeMachine(raw: RawRecord, units: string): MachineView {
   const primaryDisk = disks[0];
   const extDisk = disks.find((d) => d.external);
   const diskSummaryPct = extDisk ? Math.max(primaryDisk?.usedPct ?? 0, extDisk.usedPct) : (primaryDisk?.usedPct ?? 0);
+  const primaryLabel = primaryDisk?.name === 'Macintosh HD' ? 'HD' : (primaryDisk?.name ?? 'Disk');
   const diskSummaryText = primaryDisk
     ? extDisk
-      ? `HD ${primaryDisk.usedPctText} · ${extDisk.name} ${extDisk.usedPctText}`
-      : `${primaryDisk.name} ${primaryDisk.usedPctText} (${primaryDisk.freeText})`
+      ? `${primaryLabel} ${primaryDisk.usedPctText} · ${extDisk.name} ${extDisk.usedPctText}`
+      : `${primaryLabel} ${primaryDisk.usedPctText} · ${primaryDisk.freeText}`
     : '—';
 
   const peakLoad = agentReachable ? Math.max(cpuPct, memPct, maxTempC > 0 ? clampPct((maxTempC / 100) * 100) : 0) : 0;
