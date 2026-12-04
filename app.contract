@@ -107,6 +107,8 @@ fn toneColor(tone: string): string = (tone == "hot" ? "-exact-system-red" : tone
 
 fn dotColor(online: bool, reachable: bool, tone: string): string = (not online ? "-exact-quaternary-label" : not reachable ? "-exact-system-orange" : tone == "hot" ? "-exact-system-red" : tone == "warn" ? "-exact-system-orange" : "-exact-system-green")
 
+fn linkColor(online: bool, reachable: bool, linkType: string): string = (not online ? "-exact-tertiary-label" : not reachable ? "-exact-system-orange" : linkType == "relay" ? "-exact-system-orange" : "-exact-system-green")
+
 fn clampBarWidth(pct: number): string = `${min(100, max(0, round(pct)))}%`
 
 style TabTile
@@ -141,21 +143,22 @@ style MenuRow
   flex-direction = "row"
   align-items = "center"
   gap = 8
-  padding = "6px 10px"
+  padding = "5px 10px"
   border-radius = 7
   align-self = "stretch"
+  text-align = "left"
   :hover
     background-color = "-exact-quaternary-fill"
-  :active
-    opacity = 0.72
 
 style MachineCardRow
   display = "flex"
   flex-direction = "column"
-  gap = 6
+  align-items = "stretch"
+  gap = 5
   padding = "8px 10px"
   border-radius = 10
   align-self = "stretch"
+  text-align = "left"
   :hover
     background-color = "-exact-quaternary-fill"
   :active
@@ -312,7 +315,7 @@ component App
     send quitting = quitApp()
 
   view
-    main width="100%" height="100%" box-sizing="border-box" backgroundMaterial="glass" border-radius=16 border="1px solid -exact-separator" overflow="hidden" testId="app"
+    main width="100%" height="100%" box-sizing="border-box" backgroundMaterial="thick" border-radius=16 border="1px solid -exact-separator" overflow="hidden" testId="app"
       button -exact-menu="status" press=onStatusClick aria-label=`FleetBar ${statusText}` testId="status-item"
         if barDisplay == "icon"
           image "symbol:sf/cpu" aria-hidden=true
@@ -454,7 +457,7 @@ component App
                 button appearance="none" class=MachineCardRow press=selectMachine(m.id) testId=`card-${m.id}`
                   row align-items="center" gap=6 width="100%"
                     view width=7 height=7 border-radius=4 background-color=dotColor(m.online, m.agentReachable, m.tabMeterTone)
-                    text m.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1
+                    text m.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1 text-align="left"
                     if m.agentReachable
                       text `${m.cpuText} · ${m.memText} · ${m.tempText}` font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(m.tabMeterTone) testId=`card-stats-${m.id}`
                     else
@@ -462,7 +465,7 @@ component App
                     image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-tertiary-label" aria-hidden=true
 
                   row align-items="center" gap=6 width="100%"
-                    text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1
+                    text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1 text-align="left"
                     if m.agentReachable
                       text m.linkBadge font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-tertiary-label"
 
@@ -473,12 +476,12 @@ component App
                       column flex=1 gap=2
                         ToneBar(pct=m.memPct, tone=m.memTone, barHeight=3)
                   else if m.error != ""
-                    text m.error font="-exact-caption-2" color="-exact-system-orange"
+                    text m.error font="-exact-caption-2" color="-exact-system-orange" text-align="left"
 
           else
             // SINGLE MACHINE DETAIL PANEL
             for m in selectedList key=m.id
-              column padding="10px 12px 6px 12px" gap=10 testId="machine-panel"
+              column padding="8px 12px 6px 12px" gap=7 testId="machine-panel"
                 // CodexBar-style bold header + right-aligned address/copy/link badge
                 column gap=2
                   row align-items="center" gap=6
@@ -490,7 +493,7 @@ component App
                           color=(copiedLabel == m.tailscaleIp ? "-exact-system-green" : "-exact-secondary-label")
                   row align-items="center" gap=6
                     text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1
-                    text m.linkBadge font="-exact-caption-2" font-weight=600 color=dotColor(m.online, m.agentReachable, m.tabMeterTone)
+                    text m.linkBadge font="-exact-caption-2" font-weight=600 color=linkColor(m.online, m.agentReachable, m.linkType)
 
                 if not m.agentReachable
                   column padding="10px 10px" border-radius=8 background-color="-exact-quaternary-fill" gap=4 testId="machine-offline-banner"
@@ -498,7 +501,7 @@ component App
                     text (m.error != "" ? m.error : `Launch FleetBar on ${m.name} (port ${fleet.serverPort}) to stream live CPU, RAM, and thermal sensors over Tailscale.`) font="-exact-caption-2" color="-exact-secondary-label"
 
                 else if machineView == "summary"
-                  column gap=9 testId="machine-summary"
+                  column gap=7 testId="machine-summary"
                     MetricRow(label="CPU", value=m.cpuText, detail=m.cpuDetail, pct=m.cpuPct, tone=m.cpuTone, sparkPath=m.cpuSparkPath, showSpark=true, id="metric-cpu")
                     MetricRow(label="Memory", value=m.memText, detail=m.memDetail, pct=m.memPct, tone=m.memTone, sparkPath=m.memSparkPath, showSpark=true, id="metric-mem")
                     MetricRow(label="Thermal", value=m.tempText, detail=m.thermalDetail, pct=min(100, max(0, (m.tempC - 25) * 1.33)), tone=m.thermalTone, sparkPath="", showSpark=false, id="metric-thermal")
@@ -507,7 +510,7 @@ component App
                     view height=1 width="100%" background-color="-exact-separator"
 
                     // Compact storage + network + battery strip
-                    column gap=4
+                    column gap=3
                       row align-items="center" gap=6
                         image "symbol:sf/internaldrive" width=12 height=12 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
                         text "Storage" font="-exact-caption-1" color="-exact-secondary-label" width="3.5rem"
@@ -644,12 +647,12 @@ component MetricRow
     showSpark: bool
     id: string
   view
-    column gap=4 testId=id
+    column gap=2.5 testId=id
       row align-items="center" gap=6
         text label font="-exact-footnote" font-weight=600 color="-exact-label" width="3.8rem"
         if showSpark
           Sparkline(pathData=sparkPath, tone=tone)
         view flex=1
         text value font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(tone)
-      ToneBar(pct=pct, tone=tone, barHeight=4)
+      ToneBar(pct=pct, tone=tone, barHeight=3.5)
       text detail font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"

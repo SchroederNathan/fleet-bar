@@ -121,6 +121,15 @@ final class FleetBarModule: ExactModule {
             content.wantsLayer = true
             content.layer?.cornerRadius = 16
             content.layer?.masksToBounds = true
+            if content.subviews.first(where: { $0.identifier?.rawValue == "FleetBarBackdrop" }) == nil {
+                let backdrop = NSVisualEffectView(frame: content.bounds)
+                backdrop.identifier = NSUserInterfaceItemIdentifier("FleetBarBackdrop")
+                backdrop.autoresizingMask = [.width, .height]
+                backdrop.material = .popover
+                backdrop.blendingMode = .behindWindow
+                backdrop.state = .active
+                content.addSubview(backdrop, positioned: .below, relativeTo: content.subviews.first)
+            }
         }
     }
 
