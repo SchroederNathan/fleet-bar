@@ -1,8 +1,9 @@
-test "overview shows fleet machines and filters offline Tailscale peers"
+test "overview shows KPI summary strip, fleet machines, and filters offline Tailscale peers"
   clock data
   tap "status-item"
   clock data
   expect tree has "overview-panel"
+  expect tree has "fleet-kpi-strip"
   expect text "fleet-summary" == "3 live · avg 66°C"
   expect tree has "card-node-mini2"
   expect tree has "card-node-mbp"
@@ -16,7 +17,7 @@ test "overview shows fleet machines and filters offline Tailscale peers"
   clock data
   expect tree has "card-node-linux"
 
-test "machine tabs drill into summary, sensors, processes, disks, battery, and offline peers"
+test "machine tabs drill into summary, sensors, processes, disks, battery, copy IP, and offline retry"
   clock data
   tap "status-item"
   clock data
@@ -24,6 +25,9 @@ test "machine tabs drill into summary, sensors, processes, disks, battery, and o
   expect tree has "machine-panel"
   expect text "machine-title" == "Mac Mini #2"
   expect text "machine-ip" == "100.64.0.10"
+  tap "copy-ip"
+  clock data
+  expect text "machine-ip" == "Copied"
   expect tree has "metric-cpu"
   expect tree has "metric-mem"
   expect tree has "metric-thermal"
@@ -42,6 +46,7 @@ test "machine tabs drill into summary, sensors, processes, disks, battery, and o
   tap "tab-overview"
   tap "card-node-linux"
   expect tree has "machine-offline-banner"
+  expect tree has "offline-retry"
 
 test "settings validate port, persist choices across reload, and toggle Launch at Login"
   clock data
