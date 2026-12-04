@@ -9,13 +9,14 @@
     "id": "com.nathanschroeder.fleetbar",
     "name": "FleetBar"
   },
+  "forma": "app.forma",
   "host": {
     "macos": {
       "minimumOS": "14.0",
       "activationPolicy": "accessory",
       "window": {
-        "width": 348,
-        "height": 648,
+        "width": 356,
+        "height": 620,
         "minWidth": 324,
         "minHeight": 460,
         "keepRunning": true
