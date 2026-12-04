@@ -252,6 +252,7 @@ final class SystemMetricsCollector {
             if let services = copyServices(client) as? [AnyObject] {
                 for svc in services {
                     let rawName = (copyProp(svc, "Product" as CFString) as? String) ?? "Sensor"
+                    if rawName.lowercased().contains("tcal") { continue }
                     if let ev = copyEvent(svc, 15, 0, 0) {
                         let temp = getFloat(ev, 15 << 16)
                         if temp.isFinite && temp > 5.0 && temp < 125.0 {
