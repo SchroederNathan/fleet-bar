@@ -1,24 +1,645 @@
-// FleetBar: the view. app.ts answers what it asks for. Colours, fonts,
-// sizes and the safe area are left unsaid, so each platform supplies its own:
-// the header is the navigation bar, its heading the title, its button a bar item.
-shape Greeting
-  text: string
+use loginItemStatus, registerLoginItem, unregisterLoginItem, LoginItemStatus from "@exact/login-item"
 
-routes nav
-  home "/"
+shape ThermalSensor
+  name: string
+  tempC: number
+  tempText: string
+  fillPct: number
+  tone: string
 
-component FleetBar
-  resource greeting = greeting("FleetBar") as shape Greeting
-  state liked = false
-  action like
-    liked = not liked
+shape DiskVolume
+  mount: string
+  name: string
+  usedText: string
+  freeText: string
+  usedPct: number
+  usedPctText: string
+  external: bool
+  tone: string
+
+shape ProcessRow
+  pid: number
+  name: string
+  cpuPct: number
+  cpuText: string
+  memText: string
+
+shape MachineView
+  id: string
+  name: string
+  shortName: string
+  hostname: string
+  dnsName: string
+  tailscaleIp: string
+  os: string
+  icon: string
+  isLocal: bool
+  online: bool
+  agentReachable: bool
+  linkType: string
+  linkBadge: string
+  subtitle: string
+  uptimeText: string
+  chip: string
+  cpuPct: number
+  cpuText: string
+  cpuDetail: string
+  cpuTone: string
+  cpuSparkPath: string
+  memPct: number
+  memText: string
+  memDetail: string
+  memPressure: string
+  memTone: string
+  memSparkPath: string
+  tempC: number
+  tempText: string
+  thermalState: string
+  thermalDetail: string
+  thermalTone: string
+  fanText: string
+  gpuPct: number
+  gpuText: string
+  gpuDetail: string
+  gpuTone: string
+  diskSummaryPct: number
+  diskSummaryText: string
+  netText: string
+  batteryPresent: bool
+  batteryPct: number
+  batteryText: string
+  batteryIcon: string
+  tabMeterPct: number
+  tabMeterTone: string
+  error: string
+  sensors: ThermalSensor[]
+  disks: DiskVolume[]
+  processes: ProcessRow[]
+
+shape FleetResponse
+  tailscaleAvailable: bool
+  tailnetName: string
+  magicDnsSuffix: string
+  tailscaleError: string
+  serverListening: bool
+  serverPort: number
+  serverError: string
+  localId: string
+  onlineCount: number
+  reachableCount: number
+  totalCount: number
+  statusBarCpuTemp: string
+  statusBarRamTemp: string
+  statusBarFleetMax: string
+  fleetSummaryBadge: string
+  machines: MachineView[]
+
+shape ActionReply
+  ok: bool
+  message: string
+
+fn toneColor(tone: string): string = (tone == "hot" ? "-exact-system-red" : tone == "warn" ? "-exact-system-orange" : tone == "ok" ? "-exact-system-green" : "-exact-tertiary-label")
+
+fn dotColor(online: bool, reachable: bool, tone: string): string = (not online ? "-exact-quaternary-label" : not reachable ? "-exact-system-orange" : tone == "hot" ? "-exact-system-red" : tone == "warn" ? "-exact-system-orange" : "-exact-system-green")
+
+fn clampBarWidth(pct: number): string = `${min(100, max(0, round(pct)))}%`
+
+style TabTile
+  display = "flex"
+  flex-direction = "column"
+  align-items = "center"
+  justify-content = "center"
+  gap = 3
+  padding = "7px 4px 5px 4px"
+  border-radius = 10
+  flex = 1
+  min-width = 0
+  :hover
+    opacity = 0.88
+  :active
+    opacity = 0.72
+
+style Pill
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  justify-content = "center"
+  padding = "4px 9px"
+  border-radius = 8
+  :hover
+    opacity = 0.86
+  :active
+    opacity = 0.72
+
+style MenuRow
+  display = "flex"
+  flex-direction = "row"
+  align-items = "center"
+  gap = 8
+  padding = "6px 10px"
+  border-radius = 7
+  align-self = "stretch"
+  :hover
+    background-color = "-exact-quaternary-fill"
+  :active
+    background-color = "-exact-tertiary-fill"
+
+style MachineCardRow
+  display = "flex"
+  flex-direction = "column"
+  gap = 6
+  padding = "8px 10px"
+  border-radius = 10
+  align-self = "stretch"
+  :hover
+    background-color = "-exact-quaternary-fill"
+  :active
+    background-color = "-exact-tertiary-fill"
+
+component App
+  state barDisplay = "cpu-temp" persist
+  state units = "C" persist
+  state pollSec = 5 persist
+  state serverPort = 9472 persist
+  state fleetToken = "" persist
+  state includeOffline = true persist
+
+  state selectedTab = "overview"
+  state machineView = "summary"
+  state showSettings = false
+  state showAbout = false
+  state forceRefresh = false
+  state pollTick = 0
+  state copiedLabel = ""
+  state portDraft = "9472"
+  state tokenDraft = ""
+  state settingsStatus = ""
+
+  resource fleet = loadFleet(serverPort, fleetToken, units, includeOffline, forceRefresh) as shape FleetResponse else empty(
+    tailscaleAvailable=true,
+    serverPort=9472,
+    statusBarCpuTemp="FleetBar",
+    statusBarRamTemp="FleetBar",
+    statusBarFleetMax="FleetBar",
+    fleetSummaryBadge="Loading…"
+  )
+  resource loginItem = loginItemStatus() as shape LoginItemStatus else empty(available=false, state="disabled", hidden=false, launchedAtLogin=false)
+
+  mutation savedConfig as shape ActionReply refreshes fleet then afterSaveConfig
+  mutation toggledPopover as shape ActionReply
+  mutation copied as shape ActionReply
+  mutation quitting as shape ActionReply
+  mutation loginChanged as shape LoginItemStatus refreshes loginItem
+
+  derive statusText = (barDisplay == "ram-temp" ? fleet.statusBarRamTemp : barDisplay == "fleet-max" ? fleet.statusBarFleetMax : fleet.statusBarCpuTemp)
+  derive tabMachines = fleet.machines.slice(0, 3)
+  derive overviewMachines = includeOffline ? fleet.machines : fleet.machines.filter(m => m.online)
+  derive selectedList = fleet.machines.filter(m => m.id == selectedTab)
+  derive hasSelectedMachine = selectedTab != "overview" and selectedList.length > 0
+  derive loginEnabled = loginItem.state == "enabled"
+
+  task autoPoll2 when not showSettings and pollSec == 2
+    every(2000, onPollTick)
+  task autoPoll5 when not showSettings and pollSec == 5
+    every(5000, onPollTick)
+  task autoPoll10 when not showSettings and pollSec == 10
+    every(10000, onPollTick)
+
+  action onPollTick
+    pollTick = pollTick + 1
+    forceRefresh = false
+    refresh fleet
+
+  action onStatusClick
+    forceRefresh = false
+    send toggledPopover = togglePopover()
+    refresh fleet
+
+  action refreshNow
+    copiedLabel = ""
+    forceRefresh = true
+    refresh fleet
+
+  action selectOverview
+    selectedTab = "overview"
+    showSettings = false
+    showAbout = false
+
+  action selectMachine(id: string)
+    selectedTab = id
+    machineView = "summary"
+    showSettings = false
+    showAbout = false
+
+  action setMachineView(v: string)
+    machineView = v
+    showSettings = false
+
+  action setOverviewFilter(showAll: bool)
+    includeOffline = showAll
+
+  action openSettings
+    portDraft = serverPort.toString()
+    tokenDraft = fleetToken
+    settingsStatus = ""
+    showSettings = true
+    showAbout = false
+
+  action closeSettings
+    showSettings = false
+    settingsStatus = ""
+
+  action toggleAbout
+    showAbout = not showAbout
+    showSettings = false
+
+  action editPort(v: string)
+    portDraft = v
+
+  action editToken(v: string)
+    tokenDraft = v
+
+  action setBarDisplay(mode: string)
+    barDisplay = mode
+
+  action setUnits(u: string)
+    units = u
+
+  action setPollSec(sec: number)
+    pollSec = sec
+
+  action saveServerConfig
+    match parseNumber(portDraft.trim())
+      case some(p)
+        if p >= 1024 and p <= 65535
+          serverPort = round(p)
+          fleetToken = tokenDraft.trim()
+          settingsStatus = ""
+          send savedConfig = configureServer(round(p), tokenDraft.trim())
+        else
+          settingsStatus = "Port must be between 1024 and 65535."
+      case none
+        settingsStatus = "Enter a valid port number."
+
+  action afterSaveConfig
+    match savedConfig
+      case some(r)
+        settingsStatus = r.message
+      case none
+        settingsStatus = ""
+
+  action toggleLoginItem
+    if loginEnabled
+      send loginChanged = unregisterLoginItem()
+    else
+      send loginChanged = registerLoginItem(hidden=true)
+
+  action copyAddress(ip: string)
+    copiedLabel = ip
+    send copied = copyText(ip)
+
+  action quit
+    send quitting = quitApp()
+
   view
-    main testId="root" navigationKey=`${top(nav).id}` width="100%" height="100%"
-      for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column"
-          header display="flex" align-items="center"
-            text "FleetBar" role="heading" aria-level=1 flex=1
-            button press=like aria-label=(liked ? "Unlike" : "Like") testId="like"
-              image (liked ? "symbol:heart-fill" : "symbol:heart")
-          scroll id="content" flex=1 min-height=0 padding=16
-            text greeting.text testId="greeting"
+    main width="100%" height="100%" box-sizing="border-box" backgroundMaterial="glass" border-radius=16 border="1px solid -exact-separator" overflow="hidden" testId="app"
+      button -exact-menu="status" press=onStatusClick aria-label=`FleetBar ${statusText}` testId="status-item"
+        if barDisplay == "icon"
+          image "symbol:sf/cpu" aria-hidden=true
+        else
+          text statusText font-variant-numeric="tabular-nums"
+
+      column width="100%" height="100%"
+        // Top CodexBar-style tab strip: Overview + up to 3 fleet machines with bottom utilization bars
+        row role="tablist" aria-label="Machines" gap=4 padding="8px 8px 6px 8px"
+          button role="tab" appearance="none" aria-selected=(selectedTab == "overview" and not showSettings)
+            class=TabTile background-color=(selectedTab == "overview" and not showSettings ? "AccentColor" : "transparent")
+            press=selectOverview testId="tab-overview"
+            image "symbol:sf/square.grid.2x2" width=15 height=15 object-fit="contain" aria-hidden=true
+              color=(selectedTab == "overview" and not showSettings ? "AccentColorText" : "-exact-secondary-label")
+            text "Overview" font="-exact-caption-2" font-weight=500 white-space="nowrap"
+              color=(selectedTab == "overview" and not showSettings ? "AccentColorText" : "-exact-label")
+            view height=2.5 width="100%" border-radius=2 background-color="transparent"
+
+          for m in tabMachines key=m.id
+            button role="tab" appearance="none" aria-selected=(selectedTab == m.id and not showSettings)
+              class=TabTile background-color=(selectedTab == m.id and not showSettings ? "AccentColor" : "transparent")
+              press=selectMachine(m.id) testId=`tab-${m.id}`
+              image m.icon width=15 height=15 object-fit="contain" aria-hidden=true
+                color=(selectedTab == m.id and not showSettings ? "AccentColorText" : (m.online ? "-exact-secondary-label" : "-exact-tertiary-label"))
+              text m.shortName font="-exact-caption-2" font-weight=500 white-space="nowrap"
+                color=(selectedTab == m.id and not showSettings ? "AccentColorText" : (m.online ? "-exact-label" : "-exact-tertiary-label"))
+              view height=2.5 width="82%" border-radius=2 overflow="hidden"
+                background-color=(selectedTab == m.id and not showSettings ? "-exact-tertiary-fill" : "-exact-quaternary-fill")
+                view height=2.5 width=clampBarWidth(m.tabMeterPct) border-radius=2
+                  background-color=(selectedTab == m.id and not showSettings ? "AccentColorText" : toneColor(m.tabMeterTone))
+
+        // Secondary pill selector row
+        if not showSettings
+          if not hasSelectedMachine
+            row gap=6 padding="0px 10px 8px 10px" align-items="center"
+              button appearance="none" class=Pill background-color=(not includeOffline ? "AccentColor" : "transparent")
+                press=setOverviewFilter(false) testId="filter-online"
+                text `Online (${fleet.onlineCount})` font="-exact-caption-1" font-weight=600
+                  color=(not includeOffline ? "AccentColorText" : "-exact-secondary-label")
+              button appearance="none" class=Pill background-color=(includeOffline ? "AccentColor" : "transparent")
+                press=setOverviewFilter(true) testId="filter-all"
+                text `All Tailnet (${fleet.totalCount})` font="-exact-caption-1" font-weight=600
+                  color=(includeOffline ? "AccentColorText" : "-exact-secondary-label")
+          else
+            row gap=4 padding="0px 10px 8px 10px" align-items="center"
+              button appearance="none" class=Pill background-color=(machineView == "summary" ? "AccentColor" : "transparent")
+                press=setMachineView("summary") testId="pill-summary"
+                text "Summary" font="-exact-caption-1" font-weight=600
+                  color=(machineView == "summary" ? "AccentColorText" : "-exact-secondary-label")
+              button appearance="none" class=Pill background-color=(machineView == "sensors" ? "AccentColor" : "transparent")
+                press=setMachineView("sensors") testId="pill-sensors"
+                text "Sensors" font="-exact-caption-1" font-weight=600
+                  color=(machineView == "sensors" ? "AccentColorText" : "-exact-secondary-label")
+              button appearance="none" class=Pill background-color=(machineView == "processes" ? "AccentColor" : "transparent")
+                press=setMachineView("processes") testId="pill-processes"
+                text "Top" font="-exact-caption-1" font-weight=600
+                  color=(machineView == "processes" ? "AccentColorText" : "-exact-secondary-label")
+              button appearance="none" class=Pill background-color=(machineView == "storage" ? "AccentColor" : "transparent")
+                press=setMachineView("storage") testId="pill-storage"
+                text "Disks" font="-exact-caption-1" font-weight=600
+                  color=(machineView == "storage" ? "AccentColorText" : "-exact-secondary-label")
+
+        view height=1 width="100%" background-color="-exact-separator"
+
+        // Main scrollable panel content
+        scroll flex=1 min-height=0 id="content-scroll"
+          if showSettings
+            column padding="10px 12px" gap=12 testId="settings-panel"
+              row align-items="center"
+                text "Settings" font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1
+                button appearance="none" class=Pill background-color="AccentColor" press=closeSettings testId="settings-done"
+                  text "Done" font="-exact-caption-1" font-weight=600 color="AccentColorText"
+
+              column gap=5
+                text "Menu Bar Readout" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                row role="radiogroup" aria-label="Menu Bar Readout" gap=4
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "cpu-temp")
+                    class=Pill background-color=(barDisplay == "cpu-temp" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setBarDisplay("cpu-temp") testId="mode-cpu-temp"
+                    text "CPU+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "cpu-temp" ? "AccentColorText" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "ram-temp")
+                    class=Pill background-color=(barDisplay == "ram-temp" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setBarDisplay("ram-temp") testId="mode-ram-temp"
+                    text "RAM+°" font="-exact-caption-2" font-weight=600 color=(barDisplay == "ram-temp" ? "AccentColorText" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "fleet-max")
+                    class=Pill background-color=(barDisplay == "fleet-max" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setBarDisplay("fleet-max") testId="mode-fleet-max"
+                    text "Peak" font="-exact-caption-2" font-weight=600 color=(barDisplay == "fleet-max" ? "AccentColorText" : "-exact-label")
+                  button role="radio" appearance="none" aria-checked=(barDisplay == "icon")
+                    class=Pill background-color=(barDisplay == "icon" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setBarDisplay("icon") testId="mode-icon"
+                    text "Icon" font="-exact-caption-2" font-weight=600 color=(barDisplay == "icon" ? "AccentColorText" : "-exact-label")
+
+              row gap=12 align-items="center"
+                column gap=5 flex=1
+                  text "Units" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                  row role="radiogroup" aria-label="Temperature units" gap=4
+                    button role="radio" appearance="none" aria-checked=(units == "C")
+                      class=Pill background-color=(units == "C" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setUnits("C") testId="unit-c"
+                      text "°C" font="-exact-caption-1" font-weight=600 color=(units == "C" ? "AccentColorText" : "-exact-label")
+                    button role="radio" appearance="none" aria-checked=(units == "F")
+                      class=Pill background-color=(units == "F" ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setUnits("F") testId="unit-f"
+                      text "°F" font="-exact-caption-1" font-weight=600 color=(units == "F" ? "AccentColorText" : "-exact-label")
+                column gap=5 flex=1
+                  text "Refresh" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label"
+                  row role="radiogroup" aria-label="Poll interval" gap=4
+                    for sec in [2, 5, 10] key=sec
+                      button role="radio" appearance="none" aria-checked=(pollSec == sec)
+                        class=Pill background-color=(pollSec == sec ? "AccentColor" : "-exact-quaternary-fill") flex=1 press=setPollSec(sec) testId=`poll-${sec}`
+                        text `${sec}s` font="-exact-caption-2" font-weight=600 color=(pollSec == sec ? "AccentColorText" : "-exact-label")
+
+              view height=1 width="100%" background-color="-exact-separator"
+
+              column gap=6
+                row align-items="center"
+                  text "Tailscale Peer Server" font="-exact-caption-1" font-weight=600 color="-exact-secondary-label" flex=1
+                  text (fleet.serverListening ? `Listening :${fleet.serverPort}` : "Offline") font="-exact-caption-2" font-variant-numeric="tabular-nums"
+                    color=(fleet.serverListening ? "-exact-system-green" : "-exact-system-orange")
+                row gap=6 align-items="center"
+                  text "Port" font="-exact-caption-1" color="-exact-secondary-label" width="3rem"
+                  input value=portDraft input=editPort submit=saveServerConfig inputmode="numeric" aria-label="Peer server port" flex=1 min-width=0 testId="port-input"
+                  button press=saveServerConfig buttonStyle="bordered-prominent" testId="save-server"
+                    text "Apply"
+                row gap=6 align-items="center"
+                  text "Token" font="-exact-caption-1" color="-exact-secondary-label" width="3rem"
+                  input value=tokenDraft input=editToken submit=saveServerConfig placeholder="Optional bearer token" aria-label="Shared fleet token" flex=1 min-width=0 testId="token-input"
+                if settingsStatus != ""
+                  text settingsStatus font="-exact-caption-2" color="-exact-secondary-label" testId="settings-status"
+
+          else if not hasSelectedMachine
+            // OVERVIEW PANEL
+            column padding="10px 10px 6px 10px" gap=6 testId="overview-panel"
+              row align-items="center" padding="0px 2px 2px 2px"
+                text "Fleet Overview" font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1
+                text fleet.fleetSummaryBadge font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label" testId="fleet-summary"
+
+              if not fleet.tailscaleAvailable
+                column padding="8px 10px" border-radius=8 background-color="-exact-quaternary-fill" gap=2 testId="tailscale-warning"
+                  text "Tailscale CLI unavailable" font="-exact-caption-1" font-weight=600 color="-exact-system-orange"
+                  text (fleet.tailscaleError == "" ? "Showing this Mac only. Install Tailscale CLI to discover peers." : fleet.tailscaleError) font="-exact-caption-2" color="-exact-secondary-label"
+
+              for m in overviewMachines key=m.id
+                button appearance="none" class=MachineCardRow press=selectMachine(m.id) testId=`card-${m.id}`
+                  row align-items="center" gap=6 width="100%"
+                    view width=7 height=7 border-radius=4 background-color=dotColor(m.online, m.agentReachable, m.tabMeterTone)
+                    text m.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1
+                    if m.agentReachable
+                      text `${m.cpuText} · ${m.memText} · ${m.tempText}` font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(m.tabMeterTone) testId=`card-stats-${m.id}`
+                    else
+                      text m.linkBadge font="-exact-caption-2" color="-exact-secondary-label" testId=`card-stats-${m.id}`
+                    image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-tertiary-label" aria-hidden=true
+
+                  row align-items="center" gap=6 width="100%"
+                    text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1
+                    if m.agentReachable
+                      text m.linkBadge font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-tertiary-label"
+
+                  if m.agentReachable
+                    row gap=6 width="100%"
+                      column flex=1 gap=2
+                        ToneBar(pct=m.cpuPct, tone=m.cpuTone, barHeight=3)
+                      column flex=1 gap=2
+                        ToneBar(pct=m.memPct, tone=m.memTone, barHeight=3)
+                  else if m.error != ""
+                    text m.error font="-exact-caption-2" color="-exact-system-orange"
+
+          else
+            // SINGLE MACHINE DETAIL PANEL
+            for m in selectedList key=m.id
+              column padding="10px 12px 6px 12px" gap=10 testId="machine-panel"
+                // CodexBar-style bold header + right-aligned address/copy/link badge
+                column gap=2
+                  row align-items="center" gap=6
+                    text m.name font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1 testId="machine-title"
+                    if m.tailscaleIp != ""
+                      text m.tailscaleIp font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label" testId="machine-ip"
+                      button appearance="none" padding=3 border-radius=5 press=copyAddress(m.tailscaleIp) aria-label=`Copy ${m.tailscaleIp}` testId="copy-ip"
+                        image (copiedLabel == m.tailscaleIp ? "symbol:checkmark" : "symbol:copy") width=12 height=12 object-fit="contain"
+                          color=(copiedLabel == m.tailscaleIp ? "-exact-system-green" : "-exact-secondary-label")
+                  row align-items="center" gap=6
+                    text m.subtitle font="-exact-caption-2" color="-exact-secondary-label" flex=1
+                    text m.linkBadge font="-exact-caption-2" font-weight=600 color=dotColor(m.online, m.agentReachable, m.tabMeterTone)
+
+                if not m.agentReachable
+                  column padding="10px 10px" border-radius=8 background-color="-exact-quaternary-fill" gap=4 testId="machine-offline-banner"
+                    text (m.online ? "FleetBar agent not reachable" : "Machine is offline on Tailscale") font="-exact-footnote" font-weight=600 color="-exact-system-red"
+                    text (m.error != "" ? m.error : `Launch FleetBar on ${m.name} (port ${fleet.serverPort}) to stream live CPU, RAM, and thermal sensors over Tailscale.`) font="-exact-caption-2" color="-exact-secondary-label"
+
+                else if machineView == "summary"
+                  column gap=9 testId="machine-summary"
+                    MetricRow(label="CPU", value=m.cpuText, detail=m.cpuDetail, pct=m.cpuPct, tone=m.cpuTone, sparkPath=m.cpuSparkPath, showSpark=true, id="metric-cpu")
+                    MetricRow(label="Memory", value=m.memText, detail=m.memDetail, pct=m.memPct, tone=m.memTone, sparkPath=m.memSparkPath, showSpark=true, id="metric-mem")
+                    MetricRow(label="Thermal", value=m.tempText, detail=m.thermalDetail, pct=min(100, max(0, (m.tempC - 25) * 1.33)), tone=m.thermalTone, sparkPath="", showSpark=false, id="metric-thermal")
+                    MetricRow(label="GPU", value=m.gpuText, detail=m.gpuDetail, pct=m.gpuPct, tone=m.gpuTone, sparkPath="", showSpark=false, id="metric-gpu")
+
+                    view height=1 width="100%" background-color="-exact-separator"
+
+                    // Compact storage + network + battery strip
+                    column gap=4
+                      row align-items="center" gap=6
+                        image "symbol:sf/internaldrive" width=12 height=12 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
+                        text "Storage" font="-exact-caption-1" color="-exact-secondary-label" width="3.5rem"
+                        text m.diskSummaryText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1 testId="metric-disk"
+                      row align-items="center" gap=6
+                        image "symbol:sf/network" width=12 height=12 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
+                        text "Network" font="-exact-caption-1" color="-exact-secondary-label" width="3.5rem"
+                        text m.netText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1 testId="metric-net"
+                      if m.batteryPresent
+                        row align-items="center" gap=6 testId="metric-battery"
+                          image m.batteryIcon width=12 height=12 object-fit="contain" color="-exact-system-green" aria-hidden=true
+                          text "Battery" font="-exact-caption-1" color="-exact-secondary-label" width="3.5rem"
+                          text m.batteryText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" flex=1
+
+                else if machineView == "sensors"
+                  column gap=7 testId="machine-sensors"
+                    row align-items="center"
+                      text `Peak ${m.tempText} · ${m.thermalState}` font="-exact-caption-1" font-weight=600 color=toneColor(m.thermalTone) flex=1
+                      text m.fanText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+                    for s in m.sensors key=s.name
+                      column gap=2
+                        row align-items="center"
+                          text s.name font="-exact-caption-1" color="-exact-label" flex=1
+                          text s.tempText font="-exact-caption-1" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(s.tone)
+                        ToneBar(pct=s.fillPct, tone=s.tone, barHeight=3)
+                    if m.sensors.length == 0
+                      text "No temperature sensors reported." font="-exact-caption-1" color="-exact-secondary-label"
+
+                else if machineView == "processes"
+                  column gap=6 testId="machine-processes"
+                    row align-items="center"
+                      text "Process" font="-exact-caption-2" font-weight=600 color="-exact-tertiary-label" flex=1
+                      text "CPU" font="-exact-caption-2" font-weight=600 color="-exact-tertiary-label" width="3.5rem" text-align="right"
+                      text "RAM" font="-exact-caption-2" font-weight=600 color="-exact-tertiary-label" width="4.2rem" text-align="right"
+                    for p in m.processes key=p.pid
+                      row align-items="center" padding="3px 0px"
+                        text p.name font="-exact-caption-1" color="-exact-label" flex=1
+                        text p.cpuText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label" width="3.5rem" text-align="right"
+                        text p.memText font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-label" width="4.2rem" text-align="right"
+                    if m.processes.length == 0
+                      text "No active processes reported." font="-exact-caption-1" color="-exact-secondary-label"
+
+                else if machineView == "storage"
+                  column gap=8 testId="machine-storage"
+                    for d in m.disks key=d.mount
+                      column gap=3
+                        row align-items="center" gap=6
+                          image (d.external ? "symbol:sf/externaldrive" : "symbol:sf/internaldrive") width=13 height=13 object-fit="contain" color="-exact-secondary-label" aria-hidden=true
+                          text d.name font="-exact-footnote" font-weight=600 color="-exact-label" flex=1
+                          text d.usedPctText font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(d.tone)
+                        ToneBar(pct=d.usedPct, tone=d.tone, barHeight=4)
+                        row align-items="center"
+                          text d.usedText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label" flex=1
+                          text d.freeText font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-tertiary-label"
+                    if m.disks.length == 0
+                      text "No mounted volumes reported." font="-exact-caption-1" color="-exact-secondary-label"
+
+        // Quick drill-down rows when viewing a machine summary (exact CodexBar layout)
+        if not showSettings and hasSelectedMachine and machineView == "summary"
+          for m in selectedList key=m.id
+            if m.agentReachable
+              column
+                view height=1 width="100%" background-color="-exact-separator"
+                column padding="4px 6px" gap=1
+                  button appearance="none" class=MenuRow press=setMachineView("sensors") testId="row-sensors"
+                    text "Thermal Sensors" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+                    text `${m.sensors.length} live` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+                    image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-tertiary-label" aria-hidden=true
+                  button appearance="none" class=MenuRow press=setMachineView("processes") testId="row-processes"
+                    text "Top Processes" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+                    text `${m.processes.length} active` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+                    image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-tertiary-label" aria-hidden=true
+                  button appearance="none" class=MenuRow press=setMachineView("storage") testId="row-storage"
+                    text "Storage & Volumes" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+                    text `${m.disks.length} mounted` font="-exact-caption-1" font-variant-numeric="tabular-nums" color="-exact-secondary-label"
+                    image "symbol:forward-chevron" width=10 height=10 object-fit="contain" color="-exact-tertiary-label" aria-hidden=true
+
+        if showAbout
+          view height=1 width="100%" background-color="-exact-separator"
+          column padding="8px 12px" gap=2 testId="about-panel"
+            text "FleetBar v0.1.0 · Tailscale Fleet Monitor" font="-exact-caption-1" font-weight=600 color="-exact-label"
+            text (fleet.magicDnsSuffix != "" ? `Tailnet: ${fleet.magicDnsSuffix} · Port ${fleet.serverPort}` : `Local endpoint: :${fleet.serverPort}`) font="-exact-caption-2" color="-exact-secondary-label"
+
+        view height=1 width="100%" background-color="-exact-separator"
+
+        // CodexBar-style bottom menu rows with right-aligned keyboard shortcut hints
+        column padding="4px 6px 6px 6px" gap=1
+          button appearance="none" class=MenuRow press=refreshNow aria-keyshortcuts="Meta+r" testId="action-refresh"
+            text (pending(fleet) ? "Refreshing…" : "Refresh") font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+            text formatShortcut("Meta+r") font="-exact-caption-1" color="-exact-tertiary-label"
+
+          if loginItem.available
+            button appearance="none" class=MenuRow press=toggleLoginItem testId="action-login-item"
+              text "Launch at Login" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+              if loginEnabled
+                image "symbol:checkmark" width=12 height=12 object-fit="contain" color="AccentColor" aria-hidden=true
+
+          button appearance="none" class=MenuRow press=openSettings aria-keyshortcuts="Meta+," testId="action-settings"
+            text "Settings…" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+            text formatShortcut("Meta+,") font="-exact-caption-1" color="-exact-tertiary-label"
+
+          button appearance="none" class=MenuRow press=toggleAbout testId="action-about"
+            text "About FleetBar (v0.1.0)" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+
+          button appearance="none" class=MenuRow press=quit aria-keyshortcuts="Meta+q" testId="action-quit"
+            text "Quit" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+            text formatShortcut("Meta+q") font="-exact-caption-1" color="-exact-tertiary-label"
+
+component ToneBar
+  props
+    pct: number
+    tone: string
+    barHeight: number
+  view
+    view height=barHeight width="100%" border-radius=3 background-color="-exact-quaternary-fill" overflow="hidden"
+      view height=barHeight width=clampBarWidth(pct) border-radius=3 background-color=toneColor(tone)
+
+component Sparkline
+  props
+    pathData: string
+    tone: string
+  view
+    svg width=56 height=16 viewBox="0 0 64 18" aria-hidden=true
+      path d=pathData fill="none" stroke=toneColor(tone) stroke-width=1.75 stroke-linecap="round" stroke-linejoin="round"
+
+component MetricRow
+  props
+    label: string
+    value: string
+    detail: string
+    pct: number
+    tone: string
+    sparkPath: string
+    showSpark: bool
+    id: string
+  view
+    column gap=4 testId=id
+      row align-items="center" gap=6
+        text label font="-exact-footnote" font-weight=600 color="-exact-label" width="3.8rem"
+        if showSpark
+          Sparkline(pathData=sparkPath, tone=tone)
+        view flex=1
+        text value font="-exact-footnote" font-weight=600 font-variant-numeric="tabular-nums" color=toneColor(tone)
+      ToneBar(pct=pct, tone=tone, barHeight=4)
+      text detail font="-exact-caption-2" font-variant-numeric="tabular-nums" color="-exact-secondary-label"

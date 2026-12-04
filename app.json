@@ -10,7 +10,6 @@
     "name": "FleetBar"
   },
   "host": {
-    "web": {},
     "macos": {
       "minimumOS": "14.0",
       "activationPolicy": "accessory",
@@ -21,11 +20,6 @@
         "minHeight": 420,
         "keepRunning": true
       }
-    }
-  },
-  "deploy": {
-    "store": {
-      "web": "0"
     }
   }
 }
