@@ -4,7 +4,7 @@ A macOS menu bar fleet resource monitor built with [`expo/exact`](https://github
 
 ## What it monitors (zero `sudo`)
 
-- **CPU:** Total utilization, load averages (`1m`/`5m`), and live vector sparkline (`host_processor_info`, `getloadavg`).
+- **CPU:** Total utilization and load averages (`1m`/`5m`) via `host_processor_info` and `getloadavg`.
 - **Memory:** Used/total GB, compressed memory, swap, memory pressure (`vm_statistics64`, `vm.swapusage`).
 - **Thermal:** Live Apple Silicon die sensors via unprivileged IOHID (`PMU tdie*`), `ProcessInfo.thermalState`, and AppleSMC fan RPM.
 - **GPU:** Live device/renderer utilization and VRAM in use (`IOAccelerator` `PerformanceStatistics`).
