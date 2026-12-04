@@ -142,7 +142,8 @@ style Pill
   flex-direction = "row"
   align-items = "center"
   justify-content = "center"
-  min-height = 24
+  box-sizing = "border-box"
+  min-height = 25
   padding = "3px 9px"
   border-radius = 7
   :hover
@@ -155,6 +156,7 @@ style CopyChip
   flex-direction = "row"
   align-items = "center"
   gap = 5
+  box-sizing = "border-box"
   min-height = 24
   padding = "2px 8px"
   border-radius = 6
@@ -170,8 +172,9 @@ style MenuRow
   flex-direction = "row"
   align-items = "center"
   gap = 8
-  min-height = 26
-  padding = "4px 10px"
+  box-sizing = "border-box"
+  min-height = 25
+  padding = "3px 10px"
   border-radius = 7
   align-self = "stretch"
   text-align = "left"
@@ -182,8 +185,9 @@ style MachineCardRow
   display = "flex"
   flex-direction = "column"
   align-items = "stretch"
-  gap = 6
-  padding = "9px 10px"
+  gap = 5
+  box-sizing = "border-box"
+  padding = "8px 10px"
   border-radius = 10
   background-color = "surface.card"
   border = "1px solid surface.card-border"
@@ -197,7 +201,8 @@ style MachineCardRow
 style SurfaceCard
   display = "flex"
   flex-direction = "column"
-  padding = "10px 10px"
+  box-sizing = "border-box"
+  padding = "9px 10px"
   border-radius = 10
   background-color = "surface.card"
   border = "1px solid surface.card-border"
@@ -439,8 +444,8 @@ component App
             column padding="10px 10px 10px 10px" gap=10 testId="settings-panel"
               row align-items="center" gap=8
                 text "Settings" role="heading" aria-level=1 font="-exact-subheadline" font-weight=700 color="-exact-label" flex=1
-                button appearance="none" class=Pill background-color="accent.solid" press=closeSettings testId="settings-done"
-                  text "Done" font="-exact-caption-1" font-weight=600 color="ink.on-accent"
+                button appearance="none" class=CopyChip press=closeSettings testId="settings-done"
+                  text "Done" font="-exact-caption-1" font-weight=600 color="-exact-label"
 
               column class=SurfaceCard gap=10
                 column gap=6
@@ -482,7 +487,7 @@ component App
                   text "Tailscale Peer Server" font="-exact-caption-1" font-weight=600 color="-exact-label" flex=1
                   text (fleet.serverListening ? `Listening :${fleet.serverPort}` : "Offline") font="-exact-caption-2" font-weight=600 font-variant-numeric="tabular-nums"
                     color=(fleet.serverListening ? "status.ok.text" : "status.warn.text")
-                row gap=8 align-items="center"
+                row gap=10 align-items="center"
                   text "Port" font="-exact-caption-1" color="-exact-secondary-label" width="3rem"
                   input value=portDraft input=editPort submit=saveServerConfig inputmode="numeric" aria-label="Peer server port" flex=1 min-width=0 testId="port-input"
                   button appearance="none" class=Pill background-color="accent.solid" press=saveServerConfig testId="save-server"
