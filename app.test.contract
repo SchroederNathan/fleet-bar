@@ -1,7 +1,71 @@
-test "the greeting loads"
-  expect tree has "root"
-  expect text "greeting" == "Hello from FleetBar."
+test "overview shows fleet machines and filters offline Tailscale peers"
+  clock data
+  tap "status-item"
+  clock data
+  expect tree has "overview-panel"
+  expect text "fleet-summary" == "3 live · avg 66°C"
+  expect tree has "card-node-mini2"
+  expect tree has "card-node-mbp"
+  expect tree has "card-node-mini1"
+  expect tree has "card-node-linux"
+  tap "filter-online"
+  clock data
+  expect tree missing "card-node-linux"
+  expect tree has "card-node-mini2"
+  tap "filter-all"
+  clock data
+  expect tree has "card-node-linux"
 
-test "the header's button likes it"
-  tap "like"
-  expect state liked == true
+test "machine tabs drill into summary, sensors, processes, disks, battery, and offline peers"
+  clock data
+  tap "status-item"
+  clock data
+  tap "tab-node-mini2"
+  expect tree has "machine-panel"
+  expect text "machine-title" == "Mac Mini #2"
+  expect text "machine-ip" == "100.64.0.10"
+  expect tree has "metric-cpu"
+  expect tree has "metric-mem"
+  expect tree has "metric-thermal"
+  expect tree has "metric-gpu"
+  expect tree has "metric-disk"
+  expect tree missing "metric-battery"
+  tap "row-sensors"
+  expect tree has "machine-sensors"
+  tap "pill-processes"
+  expect tree has "machine-processes"
+  tap "pill-storage"
+  expect tree has "machine-storage"
+  tap "tab-node-mbp"
+  expect text "machine-title" == "MacBook Pro"
+  expect tree has "metric-battery"
+  tap "tab-overview"
+  tap "card-node-linux"
+  expect tree has "machine-offline-banner"
+
+test "settings validate port, persist choices across reload, and toggle Launch at Login"
+  clock data
+  tap "status-item"
+  clock data
+  tap "action-settings"
+  expect tree has "settings-panel"
+  tap "unit-f"
+  tap "mode-ram-temp"
+  tap "poll-2"
+  type "port-input" "80"
+  tap "save-server"
+  expect text "settings-status" == "Port must be between 1024 and 65535."
+  type "port-input" "9500"
+  tap "save-server"
+  clock data
+  expect state serverPort == 9500
+  tap "settings-done"
+  tap "action-login-item"
+  clock data
+  expect state loginItem.state == "enabled"
+  reload
+  clock data
+  expect state units == "F"
+  expect state barDisplay == "ram-temp"
+  expect state pollSec == 2
+  expect state serverPort == 9500
