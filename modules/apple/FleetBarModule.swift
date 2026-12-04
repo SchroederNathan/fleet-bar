@@ -10,6 +10,7 @@ final class FleetBarModule: ExactModule {
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private var becomeKeyObserver: NSObjectProtocol?
     private var lastHideAt: TimeInterval = 0
     private var configured = false
 
@@ -125,6 +126,14 @@ final class FleetBarModule: ExactModule {
 
     private func installDismissMonitors(for window: NSWindow) {
         removeMonitors()
+        becomeKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, let win = self.popoverWindow else { return }
+            self.positionBelowStatusBarClick(win)
+        }
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
             object: window,
@@ -152,23 +161,24 @@ final class FleetBarModule: ExactModule {
         if let m = globalClickMonitor { NSEvent.removeMonitor(m); globalClickMonitor = nil }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
         if let o = resignObserver { NotificationCenter.default.removeObserver(o); resignObserver = nil }
+        if let o = becomeKeyObserver { NotificationCenter.default.removeObserver(o); becomeKeyObserver = nil }
     }
 
     private func togglePopoverWindow() -> Bool {
         guard let window = popoverWindow else { return false }
         let now = Date().timeIntervalSince1970
+        // If clicking the status item dismissed the window via resignKey moments earlier, keep it closed.
+        if (now - lastHideAt) < 0.22 {
+            window.orderOut(nil)
+            return false
+        }
         if window.isVisible {
-            hidePopoverWindow()
-            return false
+            positionBelowStatusBarClick(window)
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return true
         }
-        // Avoid instant reopen when clicking the status item triggered resignKey milliseconds earlier
-        if (now - lastHideAt) < 0.18 {
-            return false
-        }
-        positionBelowStatusBarClick(window)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        return true
+        return false
     }
 
     private func hidePopoverWindow() {

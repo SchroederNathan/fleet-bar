@@ -98,6 +98,11 @@ shape ActionReply
   ok: bool
   message: string
 
+shape PageInfo
+  visibilityState: string
+  persisted: bool
+  restores: number
+
 fn toneColor(tone: string): string = (tone == "hot" ? "-exact-system-red" : tone == "warn" ? "-exact-system-orange" : tone == "ok" ? "-exact-system-green" : "-exact-tertiary-label")
 
 fn dotColor(online: bool, reachable: bool, tone: string): string = (not online ? "-exact-quaternary-label" : not reachable ? "-exact-system-orange" : tone == "hot" ? "-exact-system-red" : tone == "warn" ? "-exact-system-orange" : "-exact-system-green")
@@ -142,7 +147,7 @@ style MenuRow
   :hover
     background-color = "-exact-quaternary-fill"
   :active
-    background-color = "-exact-tertiary-fill"
+    opacity = 0.72
 
 style MachineCardRow
   display = "flex"
@@ -175,6 +180,7 @@ component App
   state tokenDraft = ""
   state settingsStatus = ""
 
+  resource page = exactPage() as shape PageInfo else empty(visibilityState="hidden", persisted=false, restores=0)
   resource fleet = loadFleet(serverPort, fleetToken, units, includeOffline, forceRefresh) as shape FleetResponse else empty(
     tailscaleAvailable=true,
     serverPort=9472,
@@ -212,6 +218,10 @@ component App
 
   action onStatusClick
     forceRefresh = false
+    if page.visibilityState == "visible"
+      hideWindow()
+    else
+      focus()
     send toggledPopover = togglePopover()
     refresh fleet
 
