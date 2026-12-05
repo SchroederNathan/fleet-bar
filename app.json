@@ -13,6 +13,11 @@
     "name": "FleetBar"
   },
   "forma": "app.forma",
+  "deploy": {
+    "store": {
+      "macos": "0"
+    }
+  },
   "host": {
     "macos": {
       "minimumOS": "14.0",
