@@ -2,7 +2,7 @@
   "$schema": ".exact/checkout/scripts/app.schema.json",
   "name": "FleetBar",
   "short_name": "FleetBar",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "macOS menu bar fleet resource monitor linked peer-to-peer over Tailscale.",
   "categories": ["utilities"],
   "id": "com.nathanschroeder.fleetbar",

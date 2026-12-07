@@ -678,7 +678,7 @@ component App
           view padding="0px 14px"
             view height=1 width="100%" background-color="-exact-separator"
           column padding="8px 14px" gap=2 testId="about-panel"
-            text "FleetBar v0.1.0 · Tailscale Fleet Monitor" font="-exact-caption-1" font-weight=600 color="-exact-label"
+            text "FleetBar v0.1.1 · Tailscale Fleet Monitor" font="-exact-caption-1" font-weight=600 color="-exact-label"
             text (fleet.magicDnsSuffix != "" ? `Tailnet: ${fleet.magicDnsSuffix} · Port ${fleet.serverPort}` : `Local endpoint: :${fleet.serverPort}`) font="-exact-caption-2" color="-exact-secondary-label"
 
         view padding="0px 14px"
@@ -701,7 +701,7 @@ component App
             text formatShortcut("Meta+,") font="-exact-caption-1" color="-exact-secondary-label"
 
           button appearance="none" class=MenuRow press=toggleAbout testId="action-about"
-            text "About FleetBar (v0.1.0)" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+            text "About FleetBar (v0.1.1)" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
 
           button appearance="none" class=MenuRow press=quit aria-keyshortcuts="Meta+q" testId="action-quit"
             text "Quit" font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
