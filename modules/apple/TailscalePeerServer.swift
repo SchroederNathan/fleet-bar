@@ -42,14 +42,6 @@ final class TailscalePeerServer {
     private var cachedLocal: [String: Any]?
     private var remoteHistory: [String: [[String: Any]]] = [:]
 
-    private lazy var urlSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 1.6
-        cfg.timeoutIntervalForResource = 2.0
-        cfg.waitsForConnectivity = false
-        return URLSession(configuration: cfg)
-    }()
-
     init(collector: SystemMetricsCollector) {
         self.collector = collector
     }
@@ -388,67 +380,181 @@ final class TailscalePeerServer {
     }
 
     private func fetchPeerMetrics(peer: TailscalePeerInfo, port: UInt16, token: String, completion: @escaping ([String: Any]) -> Void) {
-        guard let url = URL(string: "http://\(peer.ipv4):\(port)/v1/metrics") else {
-            completion(makePlaceholderSnapshot(peer: peer, online: true, error: "Invalid peer URL"))
+        guard isAllowedPeerIp(peer.ipv4) else {
+            completion(makePlaceholderSnapshot(peer: peer, online: true, error: "Invalid Tailscale IP"))
             return
         }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 1.6
-        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
 
-        let started = Date().timeIntervalSince1970
-        urlSession.dataTask(with: request) { [weak self] data, response, error in
+        pollQueue.async { [weak self] in
             guard let self else { return }
+            let started = Date().timeIntervalSince1970
+            let result = Self.httpGetOverTailscale(ip: peer.ipv4, port: port, path: "/v1/metrics", token: token, timeoutMs: 1600)
             let latencyMs = Int(((Date().timeIntervalSince1970 - started) * 1000).rounded())
-            guard error == nil,
-                  let http = response as? HTTPURLResponse,
-                  let data else {
-                let reason = (error as NSError?)?.code == NSURLErrorCannotConnectToHost
-                    ? "FleetBar not running on :\(port)"
-                    : (error?.localizedDescription ?? "Unreachable")
-                completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: reason))
-                return
-            }
-            if http.statusCode == 401 {
-                completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: "Token mismatch (401)"))
-                return
-            }
-            guard http.statusCode == 200,
-                  var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: "HTTP \(http.statusCode)"))
-                return
-            }
 
-            let clean = Self.cleanMachineName(peer.hostName)
-            json["id"] = peer.id
-            json["name"] = clean
-            json["shortName"] = Self.shortLabel(clean)
-            json["hostname"] = peer.hostName
-            json["dnsName"] = peer.dnsName
-            json["tailscaleIp"] = peer.ipv4
-            json["isLocal"] = false
-            json["online"] = true
-            json["agentReachable"] = true
-            json["linkType"] = peer.curAddr.isEmpty ? "relay" : "direct"
-            json["relayRegion"] = peer.relay
-            json["latencyMs"] = latencyMs
-            json["error"] = ""
+            switch result {
+            case .failure(let err):
+                completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: err.message))
+            case .success(let resp):
+                if resp.statusCode == 401 {
+                    completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: "Token mismatch (401)"))
+                    return
+                }
+                guard resp.statusCode == 200,
+                      var json = (try? JSONSerialization.jsonObject(with: resp.body)) as? [String: Any] else {
+                    completion(self.makePlaceholderSnapshot(peer: peer, online: true, error: "HTTP \(resp.statusCode)"))
+                    return
+                }
 
-            // Keep local ring buffer if remote history is empty
-            if (json["history"] as? [[String: Any]])?.isEmpty != false {
-                let cpu = (json["cpu"] as? [String: Any])?["totalPct"] as? Double ?? 0
-                let mem = (json["memory"] as? [String: Any])?["usedPct"] as? Double ?? 0
-                let temp = (json["thermal"] as? [String: Any])?["maxTempC"] as? Double ?? 0
-                self.stateLock.lock()
-                var hist = self.remoteHistory[peer.id] ?? []
-                hist.append(["cpuPct": cpu, "memPct": mem, "tempC": temp])
-                if hist.count > 24 { hist.removeFirst(hist.count - 24) }
-                self.remoteHistory[peer.id] = hist
-                self.stateLock.unlock()
-                json["history"] = hist
+                let clean = Self.cleanMachineName(peer.hostName)
+                json["id"] = peer.id
+                json["name"] = clean
+                json["shortName"] = Self.shortLabel(clean)
+                json["hostname"] = peer.hostName
+                json["dnsName"] = peer.dnsName
+                json["tailscaleIp"] = peer.ipv4
+                json["isLocal"] = false
+                json["online"] = true
+                json["agentReachable"] = true
+                json["linkType"] = peer.curAddr.isEmpty ? "relay" : "direct"
+                json["relayRegion"] = peer.relay
+                json["latencyMs"] = latencyMs
+                json["error"] = ""
+
+                if (json["history"] as? [[String: Any]])?.isEmpty != false {
+                    let cpu = (json["cpu"] as? [String: Any])?["totalPct"] as? Double ?? 0
+                    let mem = (json["memory"] as? [String: Any])?["usedPct"] as? Double ?? 0
+                    let temp = (json["thermal"] as? [String: Any])?["maxTempC"] as? Double ?? 0
+                    self.stateLock.lock()
+                    var hist = self.remoteHistory[peer.id] ?? []
+                    hist.append(["cpuPct": cpu, "memPct": mem, "tempC": temp])
+                    if hist.count > 24 { hist.removeFirst(hist.count - 24) }
+                    self.remoteHistory[peer.id] = hist
+                    self.stateLock.unlock()
+                    json["history"] = hist
+                }
+                completion(json)
             }
-            completion(json)
-        }.resume()
+        }
+    }
+
+    private struct RawHTTPResponse {
+        let statusCode: Int
+        let body: Data
+    }
+
+    /// Direct BSD socket HTTP/1.1 GET over Tailscale's WireGuard-encrypted tunnel.
+    /// Avoids Apple ATS (which rejects plain HTTP on CGNAT 100.64.0.0/10 despite WireGuard encryption)
+    /// and guarantees reliable routing over utun interfaces without relaxing Info.plist ATS globally.
+    private static func httpGetOverTailscale(ip: String, port: UInt16, path: String, token: String, timeoutMs: Int32) -> Result<RawHTTPResponse, CLIError> {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            return .failure(CLIError(message: "Socket error (errno \(errno))"))
+        }
+        defer { Darwin.close(fd) }
+
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else {
+            return .failure(CLIError(message: "Invalid peer IP"))
+        }
+
+        // Non-blocking connect with poll() timeout so offline/firewalled peers fail fast.
+        let origFlags = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, origFlags | O_NONBLOCK)
+
+        let connRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if connRes < 0 {
+            let err = errno
+            if err != EINPROGRESS {
+                return .failure(CLIError(message: Self.connectErrorMessage(err, port: port)))
+            }
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let pr = Darwin.poll(&pfd, 1, timeoutMs)
+            if pr == 0 {
+                return .failure(CLIError(message: "FleetBar not running on :\(port)"))
+            }
+            if pr < 0 {
+                return .failure(CLIError(message: "Connection interrupted"))
+            }
+            var soErr: Int32 = 0
+            var soLen = socklen_t(MemoryLayout<Int32>.size)
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
+            if soErr != 0 {
+                return .failure(CLIError(message: Self.connectErrorMessage(soErr, port: port)))
+            }
+        }
+
+        // Switch back to blocking I/O with explicit send/recv timeouts.
+        _ = fcntl(fd, F_SETFL, origFlags)
+        var tv = timeval(tv_sec: Int(timeoutMs / 1000), tv_usec: __darwin_suseconds_t((timeoutMs % 1000) * 1000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var req = "GET \(path) HTTP/1.1\r\nHost: \(ip):\(port)\r\nAccept: application/json\r\nConnection: close\r\n"
+        if !token.isEmpty {
+            req += "Authorization: Bearer \(token)\r\n"
+        }
+        req += "\r\n"
+
+        let reqBytes = Array(req.utf8)
+        var sent = 0
+        while sent < reqBytes.count {
+            let n = reqBytes.withUnsafeBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return Darwin.send(fd, base.advanced(by: sent), reqBytes.count - sent, 0)
+            }
+            if n <= 0 {
+                return .failure(CLIError(message: "Write failed"))
+            }
+            sent += n
+        }
+
+        var rawResp = Data()
+        var buf = [UInt8](repeating: 0, count: 16384)
+        let maxBytes = 512 * 1024
+        while rawResp.count < maxBytes {
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n > 0 {
+                rawResp.append(buf, count: n)
+            } else if n == 0 {
+                break
+            } else {
+                if errno == EINTR { continue }
+                if !rawResp.isEmpty { break }
+                return .failure(CLIError(message: "Read timed out"))
+            }
+        }
+
+        let sep = Data("\r\n\r\n".utf8)
+        guard let headerRange = rawResp.range(of: sep) else {
+            return .failure(CLIError(message: "Malformed HTTP response"))
+        }
+        let headerText = String(data: rawResp[..<headerRange.lowerBound], encoding: .utf8) ?? ""
+        let firstLine = headerText.split(separator: "\r\n", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let parts = firstLine.split(separator: " ")
+        guard parts.count >= 2, let statusCode = Int(parts[1]) else {
+            return .failure(CLIError(message: "Invalid HTTP status"))
+        }
+        let body = Data(rawResp[headerRange.upperBound...])
+        return .success(RawHTTPResponse(statusCode: statusCode, body: body))
+    }
+
+    private static func connectErrorMessage(_ err: Int32, port: UInt16) -> String {
+        switch err {
+        case ECONNREFUSED: return "FleetBar not running on :\(port)"
+        case ETIMEDOUT: return "Timed out on :\(port)"
+        case EHOSTUNREACH, ENETUNREACH: return "Tailscale peer unreachable"
+        default: return "Connection error (\(err))"
+        }
     }
 
     private func makePlaceholderSnapshot(peer: TailscalePeerInfo, online: Bool, error: String) -> [String: Any] {
