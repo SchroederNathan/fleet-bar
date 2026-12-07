@@ -7,12 +7,15 @@ final class FleetBarModule: ExactModule {
     private lazy var peerServer = TailscalePeerServer(collector: collector)
 
     private weak var popoverWindow: NSWindow?
+    private weak var statusButton: NSStatusBarButton?
+    private var lastAnchorX: CGFloat?
+    private var lastAnchorScreen: NSScreen?
     private weak var pageScrollView: NSScrollView?
     private weak var observedRootView: NSView?
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var resignObserver: NSObjectProtocol?
-    private var becomeKeyObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
     private var subviewsKVO: NSKeyValueObservation?
     private var documentFrameObserver: NSObjectProtocol?
     private var rootFrameObserver: NSObjectProtocol?
@@ -34,7 +37,7 @@ final class FleetBarModule: ExactModule {
         nsWindow.contentMinSize = NSSize(width: 320, height: 180)
         installContentHeightSync(for: nsWindow)
         if !context.agent {
-            styleAsMenuBarPopover(nsWindow)
+            styleAsMenuBarDropdown(nsWindow)
             installDismissMonitors(for: nsWindow)
         }
     }
@@ -63,10 +66,9 @@ final class FleetBarModule: ExactModule {
         let op = request["op"] as? String ?? ""
         switch op {
         case "togglePopover":
-            if context.agent { return ["visible": true] }
             return ["visible": togglePopoverWindow()]
         case "hidePopover":
-            if !context.agent { hidePopoverWindow() }
+            if !context.agent { hideDropdown() }
             return ["visible": false]
         case "copyText":
             let text = request["text"] as? String ?? ""
@@ -121,16 +123,37 @@ final class FleetBarModule: ExactModule {
         }
     }
 
-    // MARK: - CodexBar-style translucent floating menu bar popover window
+    // MARK: - Native macOS menu bar dropdown window anchored to NSStatusBarButton
 
-    private func styleAsMenuBarPopover(_ window: NSWindow) {
-        window.styleMask = [.borderless, .fullSizeContentView]
+    private func styleAsMenuBarDropdown(_ window: NSWindow) {
+        // Keep .titled + .fullSizeContentView so NSWindow natively has canBecomeKey == true
+        // (enabling Escape, shortcuts, Settings text fields, and didResignKey auto-dismiss),
+        // while hiding NSTitlebarContainerView so top tabs receive clicks with zero chrome.
+        window.setFrameAutosaveName("")
+        if let bundleId = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(bundleId).main")
+        }
+        let targetMask: NSWindow.StyleMask = [.titled, .fullSizeContentView]
+        if window.styleMask != targetMask {
+            window.styleMask = targetMask
+        }
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.level = .statusBar
+        window.level = .popUpMenu
+        window.isMovable = false
         window.isMovableByWindowBackground = false
+        window.animationBehavior = .none
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = true
+        }
+        if let closeBtn = window.standardWindowButton(.closeButton) {
+            closeBtn.superview?.superview?.isHidden = true
+        }
         if let content = window.contentView {
             content.wantsLayer = true
             content.layer?.cornerRadius = 16
@@ -149,31 +172,30 @@ final class FleetBarModule: ExactModule {
 
     private func installDismissMonitors(for window: NSWindow) {
         removeMonitors()
-        becomeKeyObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification,
-            object: window,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self, let win = self.popoverWindow else { return }
-            self.positionBelowStatusBarClick(win)
-        }
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
             object: window,
             queue: .main
         ) { [weak self] _ in
-            self?.hidePopoverWindow()
+            self?.hideDropdown()
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.hideDropdown()
         }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, let win = self.popoverWindow, win.isVisible else { return }
             let loc = NSEvent.mouseLocation
             if !win.frame.contains(loc) {
-                self.hidePopoverWindow()
+                self.hideDropdown()
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { // Escape
-                self?.hidePopoverWindow()
+            if event.keyCode == 53, self?.popoverWindow?.isVisible == true { // Escape
+                self?.hideDropdown()
                 return nil
             }
             return event
@@ -184,7 +206,95 @@ final class FleetBarModule: ExactModule {
         if let m = globalClickMonitor { NSEvent.removeMonitor(m); globalClickMonitor = nil }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
         if let o = resignObserver { NotificationCenter.default.removeObserver(o); resignObserver = nil }
-        if let o = becomeKeyObserver { NotificationCenter.default.removeObserver(o); becomeKeyObserver = nil }
+        if let o = spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); spaceObserver = nil }
+    }
+
+    // MARK: - Status bar button lookup & menu bar anchoring
+
+    private func findStatusBarButton(in view: NSView) -> NSStatusBarButton? {
+        if let btn = view as? NSStatusBarButton { return btn }
+        for sub in view.subviews {
+            if let found = findStatusBarButton(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private func resolveStatusButton() -> NSStatusBarButton? {
+        if let eventWin = NSApp.currentEvent?.window,
+           let content = eventWin.contentView,
+           let btn = findStatusBarButton(in: content) {
+            statusButton = btn
+            return btn
+        }
+        if let cached = statusButton, cached.window != nil {
+            return cached
+        }
+        for win in NSApp.windows {
+            guard win !== popoverWindow, win.screen != nil, let content = win.contentView else { continue }
+            if let btn = findStatusBarButton(in: content) {
+                statusButton = btn
+                return btn
+            }
+        }
+        return nil
+    }
+
+    private func isPlacedInMenuBar(_ win: NSWindow) -> (rect: NSRect, screen: NSScreen)? {
+        guard let screen = win.screen else { return nil }
+        let rect = win.frame
+        // Reject offscreen/unplaced replicant frames like (0, 0, w, 30) or (0, -30, w, 30).
+        guard rect.width > 0,
+              rect.height > 0,
+              rect.minY >= screen.visibleFrame.maxY - 8,
+              rect.maxY <= screen.frame.maxY + 4 else {
+            return nil
+        }
+        return (rect, screen)
+    }
+
+    private func resolveMenuBarAnchor(preferCurrentClick: Bool) -> (anchorX: CGFloat, screen: NSScreen)? {
+        // 1. If the user just clicked a status item window on primary or secondary display and its frame is placed in the menu bar:
+        if let eventWin = NSApp.currentEvent?.window,
+           NSStringFromClass(type(of: eventWin)).contains("StatusBar"),
+           let placed = isPlacedInMenuBar(eventWin) {
+            lastAnchorX = placed.rect.midX
+            lastAnchorScreen = placed.screen
+            return (placed.rect.midX, placed.screen)
+        }
+        // 2. Live mouse click location in the menu bar (handles macOS 26/27 MenuBarAgent remote replicants).
+        if preferCurrentClick {
+            let mouse = NSEvent.mouseLocation
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
+               mouse.y >= screen.visibleFrame.maxY - 8 {
+                lastAnchorX = mouse.x
+                lastAnchorScreen = screen
+                return (mouse.x, screen)
+            }
+        }
+        // 3. Cached NSStatusBarButton window if placed in the menu bar.
+        if let btnWin = resolveStatusButton()?.window, let placed = isPlacedInMenuBar(btnWin) {
+            lastAnchorX = placed.rect.midX
+            lastAnchorScreen = placed.screen
+            return (placed.rect.midX, placed.screen)
+        }
+        // 4. Any placed NSStatusBarWindow owned by this process.
+        for win in NSApp.windows {
+            if win !== popoverWindow,
+               NSStringFromClass(type(of: win)).contains("StatusBar"),
+               let placed = isPlacedInMenuBar(win) {
+                lastAnchorX = placed.rect.midX
+                lastAnchorScreen = placed.screen
+                return (placed.rect.midX, placed.screen)
+            }
+        }
+        // 5. Previously captured menu bar anchor, else top-right of active screen.
+        if let x = lastAnchorX, let screen = lastAnchorScreen {
+            return (x, screen)
+        }
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            return (screen.visibleFrame.maxX - 180, screen)
+        }
+        return nil
     }
 
     // MARK: - Content-adaptive popover height (no scrollbars, top-anchored)
@@ -288,7 +398,8 @@ final class FleetBarModule: ExactModule {
         let contentHeight = ceil(maxY)
         guard contentHeight >= 140 else { return }
 
-        let screen = window.screen ?? NSScreen.main
+        let anchor = context.agent ? nil : resolveMenuBarAnchor(preferCurrentClick: false)
+        let screen = anchor?.screen ?? window.screen ?? NSScreen.main
         let maxAllowed: CGFloat = context.agent
             ? 1400
             : max(320, (screen?.visibleFrame.height ?? 860) - 24)
@@ -299,15 +410,25 @@ final class FleetBarModule: ExactModule {
             scrollView.verticalScrollElasticity = needsScroll ? .automatic : .none
         }
 
-        let chromeHeight = window.frame.height - window.contentLayoutRect.height
+        // Under .fullSizeContentView, contentView.bounds fills the full frame (chromeHeight == 0).
+        let currentContentHeight = window.contentView?.bounds.height ?? window.contentLayoutRect.height
+        let chromeHeight = max(0, window.frame.height - currentContentHeight)
         let targetFrameHeight = targetContentHeight + chromeHeight
+        let targetWidth: CGFloat = context.agent ? window.frame.width : 348
         let frame = window.frame
-        if abs(frame.height - targetFrameHeight) < 1 { return }
+        if abs(frame.height - targetFrameHeight) < 1 && abs(frame.width - targetWidth) < 1 { return }
 
-        // Keep top edge anchored right under the menu bar so the popover grows/shrinks downward.
-        let newOriginY = frame.maxY - targetFrameHeight
-        let nextFrame = NSRect(x: frame.minX, y: newOriginY.rounded(), width: frame.width, height: targetFrameHeight)
-        window.setFrame(nextFrame, display: true, animate: false)
+        if !context.agent, let anchor {
+            let visible = anchor.screen.visibleFrame
+            let margin: CGFloat = 8
+            let targetX = min(max(anchor.anchorX - targetWidth / 2, visible.minX + margin), visible.maxX - targetWidth - margin)
+            let targetY = max(visible.minY + margin, visible.maxY - targetFrameHeight - 4)
+            window.setFrame(NSRect(x: targetX.rounded(), y: targetY.rounded(), width: targetWidth, height: targetFrameHeight), display: true, animate: false)
+            window.invalidateShadow()
+        } else {
+            let newOriginY = frame.maxY - targetFrameHeight
+            window.setFrame(NSRect(x: frame.minX, y: newOriginY.rounded(), width: targetWidth, height: targetFrameHeight), display: true, animate: false)
+        }
         if !needsScroll {
             scrollView.contentView.scroll(to: .zero)
             scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -316,38 +437,69 @@ final class FleetBarModule: ExactModule {
 
     private func togglePopoverWindow() -> Bool {
         guard let window = popoverWindow else { return false }
-        let now = Date().timeIntervalSince1970
-        // If clicking the status item dismissed the window via resignKey moments earlier, keep it closed.
-        if (now - lastHideAt) < 0.22 {
-            window.orderOut(nil)
-            return false
-        }
-        if window.isVisible {
+        if context.agent {
+            if window.isVisible {
+                window.orderOut(nil)
+                return false
+            }
             syncWindowHeightToContent()
-            positionBelowStatusBarClick(window)
-            NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             return true
         }
-        return false
+
+        // Capture status button & exact menu bar click anchor while NSApp.currentEvent is the status click.
+        _ = resolveStatusButton()
+        _ = resolveMenuBarAnchor(preferCurrentClick: true)
+
+        if window.isVisible {
+            hideDropdown()
+            return false
+        }
+        let now = Date().timeIntervalSince1970
+        // If clicking the status item already dismissed the window via resignKey moments earlier, stay closed.
+        if (now - lastHideAt) < 0.25 {
+            statusButton?.highlight(false)
+            return false
+        }
+        showDropdown()
+        return true
     }
 
-    private func hidePopoverWindow() {
-        guard let window = popoverWindow, window.isVisible else { return }
-        lastHideAt = Date().timeIntervalSince1970
-        window.orderOut(nil)
+    private func showDropdown() {
+        guard let window = popoverWindow else { return }
+        styleAsMenuBarDropdown(window)
+        positionBelowStatusItem(window)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.invalidateShadow()
+        let btn = resolveStatusButton()
+        DispatchQueue.main.async { [weak self, weak btn] in
+            if self?.popoverWindow?.isVisible == true {
+                btn?.highlight(true)
+            }
+        }
     }
 
-    private func positionBelowStatusBarClick(_ window: NSWindow) {
+    private func hideDropdown() {
+        guard let window = popoverWindow else { return }
+        if window.isVisible {
+            lastHideAt = Date().timeIntervalSince1970
+            window.orderOut(nil)
+        }
+        resolveStatusButton()?.highlight(false)
+    }
+
+    private func positionBelowStatusItem(_ window: NSWindow) {
         syncWindowHeightToContent()
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-        guard let visible = screen?.visibleFrame else { return }
-        let size = window.frame.size
+        guard let anchor = resolveMenuBarAnchor(preferCurrentClick: true) else { return }
+        let visible = anchor.screen.visibleFrame
+        let targetWidth: CGFloat = 348
+        let targetHeight = window.frame.height
         let margin: CGFloat = 8
-        let targetX = min(max(mouse.x - size.width / 2, visible.minX + margin), visible.maxX - size.width - margin)
-        let targetY = visible.maxY - size.height - 6
-        window.setFrameOrigin(NSPoint(x: targetX.rounded(), y: targetY.rounded()))
+        let targetX = min(max(anchor.anchorX - targetWidth / 2, visible.minX + margin), visible.maxX - targetWidth - margin)
+        // Always flush 4pt directly beneath the macOS menu bar bottom (visible.maxY).
+        let targetY = max(visible.minY + margin, visible.maxY - targetHeight - 4)
+        window.setFrame(NSRect(x: targetX.rounded(), y: targetY.rounded(), width: targetWidth, height: targetHeight), display: true, animate: false)
     }
 
     // MARK: - Deterministic fixture for headless Exact agent & tests

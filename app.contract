@@ -107,11 +107,6 @@ shape ActionReply
   ok: bool
   message: string
 
-shape PageInfo
-  visibilityState: string
-  persisted: bool
-  restores: number
-
 fn textTone(tone: string): string = (tone == "hot" ? "status.hot.text" : tone == "warn" ? "status.warn.text" : tone == "ok" ? "status.ok.text" : "-exact-secondary-label")
 
 fn barTone(tone: string): string = (tone == "hot" ? "status.hot.bar" : tone == "warn" ? "status.warn.bar" : tone == "ok" ? "status.ok.bar" : "-exact-secondary-label")
@@ -228,7 +223,6 @@ component App
   state settingsStatus = ""
   state portInvalid = false
 
-  resource page = exactPage() as shape PageInfo else empty(visibilityState="hidden", persisted=false, restores=0)
   resource fleet = loadFleet(serverPort, fleetToken, units, true, forceRefresh) as shape FleetResponse else empty(
     tailscaleAvailable=true,
     serverPort=9472,
@@ -273,10 +267,6 @@ component App
 
   action onStatusClick
     forceRefresh = false
-    if page.visibilityState == "visible"
-      hideWindow()
-    else
-      focus()
     send toggledPopover = togglePopover()
     refresh fleet
 
@@ -697,7 +687,7 @@ component App
         // CodexBar-style bottom menu rows aligned strictly to 14px text rail (6px outer + 8px inner)
         column padding="6px 6px 8px 6px" gap=2
           button appearance="none" class=MenuRow press=refreshNow aria-keyshortcuts="Meta+r" testId="action-refresh"
-            text (pending(fleet) ? "Refreshing…" : "Refresh") font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
+            text ((pending(fleet) and forceRefresh) ? "Refreshing…" : "Refresh") font="-exact-footnote" color="-exact-label" flex=1 text-align="left"
             text formatShortcut("Meta+r") font="-exact-caption-1" color="-exact-secondary-label"
 
           if loginItem.available
