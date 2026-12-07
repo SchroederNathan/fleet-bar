@@ -496,22 +496,125 @@ final class TailscalePeerServer {
         }
         stateLock.unlock()
 
-        let candidates = [
-            "/usr/local/bin/tailscale",
-            "/opt/homebrew/bin/tailscale",
-            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-        ]
-        guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            let missing = TailscaleSnapshot(available: false, tailnetName: "", magicDnsSuffix: "", selfPeer: nil, peers: [], error: "Tailscale CLI not found")
-            stateLock.lock()
-            cachedTailscale = missing
-            lastTailscaleRead = now
-            stateLock.unlock()
-            return missing
+        // 1. Fast path: Tailscale macOS LocalAPI via /Library/Tailscale/ipnport + sameuserproof (zero subprocess)
+        if let root = Self.readTailscaleLocalAPI() {
+            return cacheTailscaleSnapshot(Self.parseTailscaleRoot(root), at: now)
         }
 
+        // 2. Fallback: try every available Tailscale CLI candidate (handles standalone, Homebrew, and App Store variants)
+        var candidates = [
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+            "/usr/bin/tailscale",
+        ]
+        if let loginPath = Self.resolveTailscaleFromShell(), !candidates.contains(loginPath) {
+            candidates.append(loginPath)
+        }
+        let executables = candidates.filter { FileManager.default.isExecutableFile(atPath: $0) }
+        guard !executables.isEmpty else {
+            return cacheTailscaleSnapshot(
+                TailscaleSnapshot(available: false, tailnetName: "", magicDnsSuffix: "", selfPeer: nil, peers: [], error: "Tailscale CLI not found"),
+                at: now
+            )
+        }
+
+        var lastError = "Tailscale status unavailable"
+        for bin in executables {
+            switch Self.runTailscaleCLI(binary: bin) {
+            case .success(let root):
+                return cacheTailscaleSnapshot(Self.parseTailscaleRoot(root), at: now)
+            case .failure(let err):
+                if !err.message.isEmpty { lastError = err.message }
+            }
+        }
+
+        return cacheTailscaleSnapshot(
+            TailscaleSnapshot(available: false, tailnetName: "", magicDnsSuffix: "", selfPeer: nil, peers: [], error: lastError),
+            at: now
+        )
+    }
+
+    private struct CLIError: Error { let message: String }
+
+    private func cacheTailscaleSnapshot(_ snap: TailscaleSnapshot, at now: TimeInterval) -> TailscaleSnapshot {
+        stateLock.lock()
+        cachedTailscale = snap
+        lastTailscaleRead = now
+        stateLock.unlock()
+        return snap
+    }
+
+    private static func parseTailscaleRoot(_ root: [String: Any]) -> TailscaleSnapshot {
+        let suffix = (root["MagicDNSSuffix"] as? String) ?? ""
+        let tailnet = (root["CurrentTailnet"] as? [String: Any])?["Name"] as? String ?? ""
+        let selfInfo = (root["Self"] as? [String: Any]).flatMap { Self.parsePeer($0, isSelf: true) }
+        var peers: [TailscalePeerInfo] = []
+        if let peerMap = root["Peer"] as? [String: [String: Any]] {
+            for (_, val) in peerMap {
+                if let p = Self.parsePeer(val, isSelf: false) { peers.append(p) }
+            }
+        }
+        return TailscaleSnapshot(available: true, tailnetName: tailnet, magicDnsSuffix: suffix, selfPeer: selfInfo, peers: peers, error: "")
+    }
+
+    private static func readTailscaleLocalAPI() -> [String: Any]? {
+        let dir = "/Library/Tailscale"
+        let portLink = "\(dir)/ipnport"
+        guard let portTarget = try? FileManager.default.destinationOfSymbolicLink(atPath: portLink),
+              let port = Int(portTarget.trimmingCharacters(in: .whitespacesAndNewlines)),
+              port > 0 else {
+            return nil
+        }
+        let proofPath = "\(dir)/sameuserproof-\(port)"
+        guard let rawProof = try? String(contentsOfFile: proofPath, encoding: .utf8) else { return nil }
+        let proof = rawProof.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !proof.isEmpty,
+              let url = URL(string: "http://127.0.0.1:\(port)/localapi/v0/status") else { return nil }
+
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+        req.httpMethod = "GET"
+        let auth = Data(":\(proof)".utf8).base64EncodedString()
+        req.setValue("Basic \(auth)", forHTTPHeaderField: "Authorization")
+
+        let sem = DispatchSemaphore(value: 0)
+        var parsed: [String: Any]?
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 1.5
+        cfg.timeoutIntervalForResource = 1.5
+        let session = URLSession(configuration: cfg)
+        session.dataTask(with: req) { data, resp, _ in
+            defer { sem.signal() }
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let data, let dict = Self.decodeTailscaleJSON(data) else { return }
+            parsed = dict
+        }.resume()
+        _ = sem.wait(timeout: .now() + 1.8)
+        session.invalidateAndCancel()
+        return parsed
+    }
+
+    private static func resolveTailscaleFromShell() -> String? {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        proc.arguments = ["-lc", "command -v tailscale 2>/dev/null || true"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return path.hasPrefix("/") ? path : nil
+        } catch {
+            return nil
+        }
+    }
+
+    private static func runTailscaleCLI(binary: String) -> Result<[String: Any], CLIError> {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: binary)
         proc.arguments = ["status", "--json"]
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -520,42 +623,62 @@ final class TailscalePeerServer {
 
         do {
             try proc.run()
-            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0,
-                  let root = try JSONSerialization.jsonObject(with: outData) as? [String: Any] else {
-                let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "tailscale status failed"
-                let failed = TailscaleSnapshot(available: false, tailnetName: "", magicDnsSuffix: "", selfPeer: nil, peers: [], error: errText.trimmingCharacters(in: .whitespacesAndNewlines))
-                stateLock.lock()
-                cachedTailscale = failed
-                lastTailscaleRead = now
-                stateLock.unlock()
-                return failed
-            }
-
-            let suffix = (root["MagicDNSSuffix"] as? String) ?? ""
-            let tailnet = (root["CurrentTailnet"] as? [String: Any])?["Name"] as? String ?? ""
-            let selfInfo = (root["Self"] as? [String: Any]).flatMap { Self.parsePeer($0, isSelf: true) }
-            var peers: [TailscalePeerInfo] = []
-            if let peerMap = root["Peer"] as? [String: [String: Any]] {
-                for (_, val) in peerMap {
-                    if let p = Self.parsePeer(val, isSelf: false) { peers.append(p) }
-                }
-            }
-            let snap = TailscaleSnapshot(available: true, tailnetName: tailnet, magicDnsSuffix: suffix, selfPeer: selfInfo, peers: peers, error: "")
-            stateLock.lock()
-            cachedTailscale = snap
-            lastTailscaleRead = now
-            stateLock.unlock()
-            return snap
         } catch {
-            let failed = TailscaleSnapshot(available: false, tailnetName: "", magicDnsSuffix: "", selfPeer: nil, peers: [], error: error.localizedDescription)
-            stateLock.lock()
-            cachedTailscale = failed
-            lastTailscaleRead = now
-            stateLock.unlock()
-            return failed
+            return .failure(CLIError(message: error.localizedDescription))
         }
+
+        // Drain stdout and stderr concurrently so large stderr output can never block the child process.
+        var outData = Data()
+        var errData = Data()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        proc.waitUntilExit()
+        group.wait()
+
+        if proc.terminationStatus == 0, let dict = Self.decodeTailscaleJSON(outData) {
+            return .success(dict)
+        }
+
+        let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !errStr.isEmpty {
+            return .failure(CLIError(message: errStr))
+        }
+        let outStr = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !outStr.isEmpty {
+            let preview = String(outStr.prefix(120))
+            return .failure(CLIError(message: preview))
+        }
+        return .failure(CLIError(message: "Tailscale CLI exited (\(proc.terminationStatus)) with no status output"))
+    }
+
+    private static func decodeTailscaleJSON(_ data: Data) -> [String: Any]? {
+        guard !data.isEmpty else { return nil }
+        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           root["Self"] != nil || root["BackendState"] != nil {
+            return root
+        }
+        // Strip any leading/trailing non-JSON banner lines emitted by wrapper scripts or App Store builds.
+        guard let text = String(data: data, encoding: .utf8),
+              let firstBrace = text.firstIndex(of: "{"),
+              let lastBrace = text.lastIndex(of: "}"),
+              firstBrace < lastBrace else {
+            return nil
+        }
+        let slice = Data(text[firstBrace...lastBrace].utf8)
+        guard let root = try? JSONSerialization.jsonObject(with: slice) as? [String: Any],
+              root["Self"] != nil || root["BackendState"] != nil else {
+            return nil
+        }
+        return root
     }
 
     private static func parsePeer(_ dict: [String: Any], isSelf: Bool) -> TailscalePeerInfo? {
